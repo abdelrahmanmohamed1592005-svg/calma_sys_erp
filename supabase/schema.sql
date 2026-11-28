@@ -5601,7 +5601,40 @@ $$;
 
 
 
-create or replace function calma_schema_version() returns int language sql immutable as $$ select 66 $$;
+-- --------------------------------------------------------------------------
+-- 64) العهدة لما شيفت يتخطّى (مفيش ليلي مثلًا): الموظف اللي بدأ شيفته بيقفل آخر شيفت مفتوح قبله (لحد ٣ شيفتات
+--     ورا - لو اللي في النص مالهوش يومية) وعهدته بتتنقل له - بدل ما الصباحي يبدأ من صفر والمسائي يفضل مفتوح.
+-- --------------------------------------------------------------------------
+create or replace function close_previous_shift_for_claim(p_hotel integer, p_date date, p_key text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare me text; d date := p_date; k text := p_key; i int; sr shift_records%rowtype; t jsonb;
+begin
+  select username into me from profiles where id = auth.uid() and active = true;
+  if me is null then raise exception 'لازم تكون مسجّل دخول'; end if;
+  if not exists (select 1 from shift_claims c where c.hotel_id = p_hotel and c.date = p_date and c.shift_key = p_key and c.username = me) then
+    raise exception 'انت مش صاحب الشيفت ده';
+  end if;
+  for i in 1 .. 3 loop
+    if k = 'morning' then d := d - 1; k := 'night'; elsif k = 'evening' then k := 'morning'; else k := 'evening'; end if;
+    select * into sr from shift_records where hotel_id = p_hotel and date = d and shift_key = k for update;
+    if not found then continue; end if;
+    if sr.closed then return jsonb_build_object('closed', false, 'date', sr.date, 'shiftKey', sr.shift_key); end if;
+    t := calma_shift_totals(sr.rows, sr.cafeteria, sr.cafeteria_rows, sr.hotel_rows, sr.handover, sr.method_handover);
+    update shift_records set closed = true, closed_by = coalesce(sr.staff_name, '') || ' (إقفال تلقائي - ' || me || ' بدأ الشيفت اللي بعده)', closed_at = now(),
+      total_expenses = t -> 'total_expenses', total_collections = t -> 'total_collections', cash_collections = t -> 'cash_collections',
+      by_method_currency = t -> 'by_method_currency', by_category = t -> 'by_category', closing_cash = t -> 'closing_cash', method_closing = t -> 'method_closing'
+    where hotel_id = sr.hotel_id and date = sr.date and shift_key = sr.shift_key;
+    insert into activity_log(action, hotel_id) values ('إقفال تلقائي لشيفت ' || case sr.shift_key when 'morning' then 'الصباحي' when 'evening' then 'المسائي' else 'الليلي' end
+      || ' يوم ' || sr.date || ' (' || coalesce(sr.staff_name, '') || ') لأن ' || me || ' بدأ الشيفت اللي بعده', p_hotel);
+    return jsonb_build_object('closed', true, 'date', sr.date, 'shiftKey', sr.shift_key, 'closingCash', t -> 'closing_cash');
+  end loop;
+  return jsonb_build_object('closed', false);
+end;
+$$;
+revoke all on function close_previous_shift_for_claim(integer, date, text) from public, anon;
+grant execute on function close_previous_shift_for_claim(integer, date, text) to authenticated;
+
+create or replace function calma_schema_version() returns int language sql immutable as $$ select 67 $$;
 revoke all on function calma_schema_version() from public, anon;
 grant execute on function calma_schema_version() to authenticated;
 -- PostgREST بيحمّل الدوال الجديدة في الـ cache؛ من غير ده ممكن تفضل "مش موجودة" لحد ما الخدمة تتعمل لها restart
