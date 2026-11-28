@@ -1,6 +1,6 @@
 // تقرير الأونر: زرار في اليومية بيطلّع نفس ورق اليومية (كشف الغرف + ورقة الشيفت) من بيانات السيستم، وبيبعته صور.
 import { test, expect } from "../fixtures";
-import { login, goTab, toast } from "../ui";
+import { login, logout, goTab, toast } from "../ui";
 import { mkdirSync } from "node:fs";
 
 const OUT = process.env.OWNER_REPORT_OUT;   // لو متحدد: الصور والـ PDF بيتحفظوا هنا للمراجعة بالعين
@@ -124,4 +124,33 @@ test("المدير العام: يفتح تقرير أي يوم من استعرا
   await page.getByTestId("owner-report-send").click();
   await expect.poll(() => downloads.length).toBe(2);
   await expect(toast(page)).toContainText("اتحمّلت");
+});
+
+test("المطوّر بيصحّح الخدمات من تقرير الأونر: 60 جولات اتكتبت بالغلط وهي غسيل - والموظف مالوش الزرار", async ({ page, env }) => {
+  await seedDay(env);
+  await env.seedUser("devo", "dev", "المطوّر");
+  const b = await env.seedBooking({ room: 612, guest: "Wrong Tour", start: 0, nights: 2, price: 500, paid: 0, currency: "EGP", extras: { laundry: 0, cafeteria: 0, tours: 60, pickup: 0 }, anchor: "shift" });
+  await page.goto("/");
+  await login(page, "devo");
+  await goTab(page, "اليومية");
+  await page.getByTestId("owner-report-btn").click();
+  const row = page.getByTestId("owner-sheet-rooms").locator("tbody tr", { hasText: "Wrong Tour" });
+  await expect(row).toContainText("جولات");
+  await row.getByTestId("owner-svc-edit").click();
+  await page.getByTestId("owner-svc-EGP-tours").fill("0");
+  await page.getByTestId("owner-svc-EGP-laundry").fill("60");
+  await page.getByTestId("owner-svc-save").click();
+  await expect(toast(page)).toContainText("تم تصحيح الخدمات");
+  await expect(row).toContainText("غسيل");
+  await expect(row).not.toContainText("جولات");
+  const ex = (await env.q("select extras from bookings where id = $1", [b]))[0].extras;
+  expect(ex).toMatchObject({ laundry: 60, tours: 0 });
+  // موظف الشيفت مالوش زرار التعديل
+  await page.getByTestId("owner-report-close").click();
+  await logout(page);
+  await login(page, "ahmed");
+  await goTab(page, "اليومية");
+  await page.getByTestId("owner-report-btn").click();
+  await expect(page.getByTestId("owner-sheet-rooms")).toBeVisible();
+  await expect(page.getByTestId("owner-svc-edit")).toHaveCount(0);
 });

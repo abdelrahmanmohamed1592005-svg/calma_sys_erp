@@ -174,7 +174,7 @@ select t.pass('K1 الحجز الأصلي ساكن (من امبارح لبكرة
 select t.pass('K1 أكواد الأصل', t.upd('st1', 'K1', $q$guest_codes = '["KX1"]'::jsonb$q$));
 select t.pass('K2 التكملة بنفس الكود: مش تكرار', t.ins_cont('st1', 'K2', 'K1', 1, 3, '["KX1"]'::jsonb));
 select t.eq('K2 مربوطة بالأصل', t.f('K2', 'continues_from'), (select id::text from t.ids where name = 'K1'));
-select t.pass('K3 حجز تاني بنفس الكود', t.ins('st1', 'K3', 616, 5, 6, 100, 100));
+select t.pass('K3 حجز تاني بنفس الكود (نفس شهر الأصل - الكود فريد جوه الشهر)', t.ins('st1', 'K3', 616, -1, 0, 100, 100));
 select t.reject('K3 كود مستخدم في حجز مالوش علاقة لسه مرفوض', t.upd('st1', 'K3', $q$guest_codes = '["KX1"]'::jsonb$q$), 'مستخدم الشهر ده');
 select t.pass('K4 الأصل كوده اتغيّر', t.upd('st1', 'K1', $q$guest_codes = '["KX9"]'::jsonb$q$));
 select t.eq('K4 التكملة أخدت الكود الجديد', t.f('K2', 'guest_codes'), '["KX9"]');

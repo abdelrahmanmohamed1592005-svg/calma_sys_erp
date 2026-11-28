@@ -115,6 +115,34 @@ test.describe("تبديل الشيفتات والشيفت الليلي", () => {
     expect((await rec(env, "ahmed")).handover).toEqual({ EGP: 250 });
   });
 
+  test("الموظف الصباحي يبدأ 08:15: الليلي (يوم امبارح - لسه مفتوح) بيتقفل تلقائي وعهدته بتتنقل للصباحي", async ({ page, env }) => {
+    await users(env);
+    await env.seedShift("sara", { key: "night", day: yesterday(), handover: { EGP: 1000 }, collections: [{ room: 601, amount: 300, method: "كاش", currency: "EGP" }] });
+    await setCairoTime(page, 8, 15);
+    await page.goto("/");
+    await login(page, "ahmed");
+    await goTab(page, "اليومية"); await showAllRooms(page);
+    await page.getByRole("button", { name: new RegExp(SHIFT_LABEL.morning) }).click();
+    await expect(page.getByText("شيفتك الوحيد المتاح ليك النهارده")).toBeVisible();
+    const sara = await rec(env, "sara");
+    expect(sara).toMatchObject({ closed: true });
+    expect((await rec(env, "ahmed")).handover).toEqual({ EGP: 1300 });
+  });
+
+  test("مفيش شيفت ليلي: الصباحي يبدأ 08:15 والمسائي بتاع امبارح لسه مفتوح - بيتقفل تلقائي وعهدته بتتنقل للصباحي (مش صفر)", async ({ page, env }) => {
+    await users(env);
+    await env.seedShift("sara", { key: "evening", day: yesterday(), handover: { EGP: 500 }, collections: [{ room: 601, amount: 200, method: "كاش", currency: "EGP" }] });
+    await setCairoTime(page, 8, 15);
+    await page.goto("/");
+    await login(page, "ahmed");
+    await goTab(page, "اليومية"); await showAllRooms(page);
+    await page.getByRole("button", { name: new RegExp(SHIFT_LABEL.morning) }).click();
+    await expect(page.getByText("شيفتك الوحيد المتاح ليك النهارده")).toBeVisible();
+    const sara = await rec(env, "sara");
+    expect(sara).toMatchObject({ closed: true });
+    expect((await rec(env, "ahmed")).handover).toEqual({ EGP: 700 });
+  });
+
   test("الشيفت الليلي 02:00: بيتسجّل على يوم المسائي اللي قبله، والحجز والتحصيل بيروحوا ليومية الليلي، والتقرير بيعرضه", async ({ page, env }) => {
     await users(env);
     await setCairoTime(page, 2, 0);

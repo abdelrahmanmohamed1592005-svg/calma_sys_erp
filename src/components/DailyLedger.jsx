@@ -11,7 +11,7 @@ import { SHIFTS } from "../domain/constants";
 import { useHotel } from "../lib/hotelContext";
 import { todayStr, addDays, arabicWeekday, arabicDateLong, defaultShiftForNow, shiftDayNow, prevShiftOf, isShiftActiveNow, managerCanCorrect } from "../domain/dates";
 import { PaymentDetailsInline } from "./shared";
-import { resolveMyShift, getShiftRecordsInRange, getShiftRecord, getShiftRecordStrict, createShiftRecord, updateShiftRecordIfUnchanged, getClaimsForDate, claimShiftRow, reopenShiftRecord, getMyClaims, setShiftHelpers, listShiftStaff, applyCorrection, splitLedgerPaymentRow, removeLedgerPaymentRow } from "../data/shifts";
+import { resolveMyShift, getShiftRecordsInRange, getShiftRecord, getShiftRecordStrict, createShiftRecord, updateShiftRecordIfUnchanged, getClaimsForDate, claimShiftRow, reopenShiftRecord, getMyClaims, setShiftHelpers, listShiftStaff, applyCorrection, splitLedgerPaymentRow, removeLedgerPaymentRow, closePreviousShiftForClaim } from "../data/shifts";
 
 // العملات مثبّتة في قائمة اختيار بس (مش نص حر) - نفس الخمسة المعتمدة في
 // كل مكان تاني في النظام (COMMON_CURRENCIES في domain/money.js).
@@ -460,17 +460,11 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
     if (res.conflict) { showToast("حد تاني اختار نفس الشيفت في نفس اللحظة بالظبط - اختار شيفت تاني"); setRefreshKey((k) => k + 1); return; }
     if (res.error) { showToast(res.error); return; }
     onLog(`${profile.name} اختار ${SHIFTS.find((s) => s.key === shiftKey)?.label} ليوم ${today}`);
-    // الموظف الجديد بدأ شيفته: الشيفت اللي قبله لو لسه مفتوح (حتى لو الأوفر
-    // تايم ماخلصش) بيتقفل تلقائيًا بنفس بياناته، وعهدته بتتنقل للشيفت الجديد.
-    const prev = prevShiftOf(today, shiftKey);
-    const prevRec = await getShiftRecord(prev.date, prev.shiftKey);
-    if (prevRec && !prevRec.closed) {
-      const t = computeShiftTotals(prevRec);
-      const closedPrev = { ...prevRec, closed: true, closedBy: `${prevRec.staffName} (إقفال تلقائي - ${profile.name} بدأ الشيفت التالي)`, closedAt: Date.now(), ...t };
-      const r = await updateShiftRecordIfUnchanged(prev.date, prev.shiftKey, prevRec.updatedAt, closedPrev);
-      if (r.data) onLog(`إقفال تلقائي لشيفت ${SHIFTS.find((s) => s.key === prev.shiftKey)?.label} ليوم ${prev.date} لأن ${profile.name} بدأ الشيفت التالي`);
-      else showToast("⚠ الشيفت اللي قبلك لسه مفتوح وماتقفلش تلقائيًا - خليه يقفله أو مدير الحجوزات/المدير العام يقفله");
-    }
+    // الموظف الجديد بدأ شيفته: آخر شيفت مفتوح قبله (حتى لو شيفت في النص ماتفتحش - مفيش ليلي مثلًا) بيتقفل على السيرفر
+    // بأرقامه، وعهدته بتتنقل للشيفت الجديد بدل ما يبدأ من صفر.
+    const closed = await closePreviousShiftForClaim(hotelId, today, shiftKey);
+    if (closed.error) showToast("⚠ الشيفت اللي قبلك لسه مفتوح وماتقفلش تلقائيًا - خليه يقفله أو مدير الحجوزات/المدير العام يقفله: " + closed.error);
+    else if (closed.data?.closed) onLog(`إقفال تلقائي لشيفت ${SHIFTS.find((s) => s.key === closed.data.shiftKey)?.label} ليوم ${closed.data.date} لأن ${profile.name} بدأ الشيفت التالي`);
     setRefreshKey((k) => k + 1);
   }
 
@@ -691,7 +685,7 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
         {printRecord && <button className="cx-btn cx-btn-outline" onClick={() => window.print()}><Printer size={13} /> طباعة اليومية</button>}
         {(mode === "history" || record) && <button className="cx-btn cx-btn-gold" data-testid="owner-report-btn" style={{ marginInlineStart: "auto" }} onClick={openOwnerReport}><Send size={14} /> إرسال اليومية للأونر</button>}
       </div>
-      {ownerReportDate && <OwnerReport date={ownerReportDate} rooms={rooms} bookings={bookings} staffNames={staffNames} onClose={() => setOwnerReportDate(null)} onLog={onLog} showToast={showToast} />}
+      {ownerReportDate && <OwnerReport date={ownerReportDate} rooms={rooms} bookings={bookings} staffNames={staffNames} onClose={() => setOwnerReportDate(null)} onLog={onLog} showToast={showToast} canEditServices={!!perms.devTools} onChanged={onRefresh} />}
 
       {/* ترويسة الطباعة - بتظهر بس في الورقة المطبوعة، بنفس شكل تقرير
           التقارير بالظبط (الشعار واسم الفندق وتفاصيل الشيفت ومين طبعها). */}

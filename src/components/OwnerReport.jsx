@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Send, Printer, Download, X } from "lucide-react";
 import { buildOwnerReport, bookingsForDay } from "../domain/ownerReport";
-import { getBookingsOverlapping, bookingsWindowStart } from "../data/bookings";
+import { getBookingsOverlapping, bookingsWindowStart, updateBookingIfUnchanged } from "../data/bookings";
 import { arabicWeekday } from "../domain/dates";
 import { getShiftRecordsInRange, getPaymentsIndex } from "../data/shifts";
 import { sheetToPngFile, downloadFile } from "../lib/sheetImage";
@@ -14,7 +14,34 @@ import { guarded } from "../lib/busy";
 */
 const lines = (v) => (Array.isArray(v) ? v : v ? [v] : []);
 
-function Sheet({ sheet }) {
+const EXTRA_FIELDS = [["laundry", "غسيل"], ["cafeteria", "كافيتيريا"], ["tours", "جولات"], ["pickup", "بيك أب"]];
+
+/* المطوّر: تصحيح مبالغ الخدمات على حجز من التقرير نفسه (مثلًا 60 اتكتبت جولات بالغلط وهي غسيل) - كل عملة لوحدها */
+function ServicesEditor({ booking, onSave, onCancel }) {
+  const curs = [booking.currency, ...Object.keys(booking.otherCharges || {}).filter((c) => c !== booking.currency)];
+  const init = (src) => Object.fromEntries(EXTRA_FIELDS.map(([k]) => [k, String(Number(src?.[k]) || "")]));
+  const [draft, setDraft] = useState(() => Object.fromEntries(curs.map((c) => [c, init(c === booking.currency ? booking.extras : booking.otherCharges?.[c])])));
+  return (
+    <div className="cx-no-print" data-testid="owner-services-editor" style={{ background: "#fff", border: "1px solid var(--hair)", borderRadius: 12, padding: 12, margin: "0 0 12px" }}>
+      <div style={{ fontWeight: 700, marginBottom: 8 }}>تصحيح خدمات {booking.guestName} (غرفة <bdi dir="ltr">{booking.room}</bdi>) - المبلغ الصح لكل خدمة</div>
+      {curs.map((c) => (
+        <div key={c} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(110px,1fr))", gap: 6, marginBottom: 6 }}>
+          {EXTRA_FIELDS.map(([k, l]) => (
+            <label key={k} style={{ fontSize: 12.5, color: "var(--muted)" }}>{l} ({c})
+              <input className="cx-input" type="number" min="0" data-testid={`owner-svc-${c}-${k}`} value={draft[c][k]} onChange={(e) => setDraft({ ...draft, [c]: { ...draft[c], [k]: e.target.value } })} />
+            </label>
+          ))}
+        </div>
+      ))}
+      <div style={{ display: "flex", gap: 8 }}>
+        <button className="cx-btn cx-btn-gold" data-testid="owner-svc-save" onClick={() => onSave(draft)}>حفظ</button>
+        <button className="cx-btn cx-btn-outline" onClick={onCancel}>إلغاء</button>
+      </div>
+    </div>
+  );
+}
+
+function Sheet({ sheet, onEditRow }) {
   return (
     <section className="cx-or-sheet" data-testid={"owner-sheet-" + sheet.id}>
       <div className="cx-or-top">
@@ -28,7 +55,9 @@ function Sheet({ sheet }) {
           <tbody>
             {sheet.rows.map((r, i) => (
               <tr key={i} className={"t-" + (r.tone || "ok")}>
-                {sheet.columns.map((c) => <td key={c.key} className={"c-" + c.key}>{lines(r.cells[c.key]).map((l, k) => <div key={k}>{l}</div>)}</td>)}
+                {sheet.columns.map((c) => <td key={c.key} className={"c-" + c.key}>{lines(r.cells[c.key]).map((l, k) => <div key={k}>{l}</div>)}
+                  {c.key === "services" && onEditRow && r.bookingId && <button type="button" className="cx-btn cx-btn-outline cx-no-print" data-testid="owner-svc-edit" style={{ fontSize: 11.5, padding: "1px 8px", marginTop: 3 }} onClick={() => onEditRow(r.bookingId)}>تعديل الخدمات</button>}
+                </td>)}
               </tr>
             ))}
           </tbody>
@@ -40,7 +69,7 @@ function Sheet({ sheet }) {
   );
 }
 
-export function OwnerReport({ date, rooms, bookings, staffNames, onClose, onLog, showToast }) {
+export function OwnerReport({ date, rooms, bookings, staffNames, onClose, onLog, showToast, canEditServices = false, onChanged }) {
   const { hotel, hotelId } = useHotel();
   const [data, setData] = useState(null);   // { records, paymentsIndex } | { error }
   const [files, setFiles] = useState(null);
@@ -63,7 +92,7 @@ export function OwnerReport({ date, rooms, bookings, staffNames, onClose, onLog,
       }
       const dayBookings = rooms.flatMap((r) => bookingsForDay(pool, r.number, date));
       const paymentsIndex = await getPaymentsIndex(dayBookings);
-      if (!cancelled) setData({ records, paymentsIndex: paymentsIndex || new Map(), pool });
+      if (!cancelled) setData({ records, paymentsIndex: paymentsIndex || new Map(), pool: pool || bookings });
     })();
     return () => { cancelled = true; };
     // التقرير لقطة لحظة الفتح - مش بيتحدّث وهو مفتوح
@@ -99,6 +128,25 @@ export function OwnerReport({ date, rooms, bookings, staffNames, onClose, onLog,
     window.addEventListener("keydown", onKey);
     return () => { document.body.classList.remove("cx-or-open"); window.removeEventListener("keydown", onKey); };
   }, []);
+
+  // المطوّر بيصحّح الخدمات على حجز من التقرير: بيتحفظ على الحجز نفسه، والتقرير بيتبني تاني بالأرقام الجديدة
+  const [editId, setEditId] = useState(null);
+  const editBooking = editId && data?.pool ? data.pool.find((b) => b.id === editId) : null;
+  const saveServices = (draft) => guarded("owner-svc", async () => {
+    const b = editBooking; if (!b) return;
+    const num = (o) => Object.fromEntries(EXTRA_FIELDS.map(([k]) => [k, Math.max(0, Number(o[k]) || 0)]));
+    const extras = { ...(b.extras || {}), ...num(draft[b.currency]) };
+    const otherCharges = { ...(b.otherCharges || {}) };
+    Object.keys(draft).filter((c) => c !== b.currency).forEach((c) => { otherCharges[c] = { ...(otherCharges[c] || {}), ...num(draft[c]) }; });
+    const res = await updateBookingIfUnchanged(b.id, b.updatedAt, { ...b, extras, otherCharges });
+    if (res.conflict) { showToast("الحجز اتعدّل من مكان تاني - اقفل التقرير وافتحه تاني"); return; }
+    if (res.error) { showToast(res.error); return; }
+    setData({ ...data, pool: data.pool.map((x) => (x.id === b.id ? res.data : x)) });
+    setEditId(null);
+    onLog(`المطوّر صحّح خدمات حجز ${b.guestName} (غرفة ${b.room}) من تقرير الأونر يوم ${date}`);
+    showToast("تم تصحيح الخدمات - التقرير اتحدّث");
+    if (onChanged) onChanged();
+  });
 
   const label = `يومية ${hotel.name} - ${arabicWeekday(date)} ${date}`;
   const noShift = sheets && sheets.length === 1;
@@ -136,7 +184,8 @@ export function OwnerReport({ date, rooms, bookings, staffNames, onClose, onLog,
         {!data && <div className="cx-or-msg">جارِ تجهيز التقرير...</div>}
         {data?.error && <div className="cx-or-msg">⚠ تعذر تحميل بيانات اليوم (مشكلة اتصال) - اقفل وجرّب تاني</div>}
         {noShift && <div className="cx-or-msg cx-no-print">مفيش شيفت اتفتح في اليوم ده لسه - التقرير فيه كشف الغرف بس.</div>}
-        {sheets && sheets.map((s) => <Sheet key={s.id} sheet={s} />)}
+        {editBooking && <ServicesEditor key={editBooking.id} booking={editBooking} onSave={saveServices} onCancel={() => setEditId(null)} />}
+        {sheets && sheets.map((s) => <Sheet key={s.id} sheet={s} onEditRow={canEditServices && s.id === "rooms" ? setEditId : null} />)}
       </div>
     </div>
   );

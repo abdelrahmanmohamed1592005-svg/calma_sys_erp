@@ -326,7 +326,8 @@ export function GlobalStyle() {
       .cx-auth-form .cx-card{ box-shadow:var(--sh-l); }
       ::placeholder{ color:#B3AA97; }
       .cx-kpi-split{ margin:8px 0 0; padding-top:7px; border-top:1px dashed var(--hair); display:grid; gap:3px; font-size:12.5px; }
-      .cx-kpi-split > div{ display:flex; justify-content:space-between; gap:10px; align-items:baseline; }
+      .cx-kpi-split > div{ display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 10px; align-items:baseline; }
+      .cx-kpi-split dd{ margin-inline-start:auto !important; max-width:100%; }   /* على الموبايل: المبلغ بينزل سطر لوحده بدل ما يتقطع */
       .cx-kpi-split > div.sep{ border-top:1px dashed var(--hair); padding-top:5px; margin-top:2px; }
       .cx-kpi-split dt{ color:var(--muted); } .cx-kpi-split dd{ margin:0; font-weight:700; color:var(--ink); }
       /* ---------- تقرير الأونر (كشف الغرف + ورقة الشيفت) ---------- */

@@ -107,6 +107,7 @@ export function buildRoomsSheet({ rooms, bookings, date, paymentsIndex, hotelNam
       const codes = guestCodeEntries(b).map((g) => g.code);
       const other = otherTotals(b);
       rows.push({
+        bookingId: b.id,
         tone: due.length ? "due" : "ok",
         cells: {
           room: roomText(rooms, r.number),

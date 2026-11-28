@@ -379,6 +379,13 @@ export async function getMyClaims(date, username) {
 
 
 /* زملاء الشيفت المشترك: صاحب الشيفت (أو المدير العام/مدير الحجوزات) يحدد لحد ٣ موظفين يشتغلوا معاه على نفس اليومية */
+/* الموظف بدأ شيفته: آخر شيفت مفتوح قبله في نفس الفندق (حتى لو فيه شيفت في النص ماتفتحش - مفيش ليلي مثلًا)
+   بيتقفل على السيرفر بأرقامه وعهدته بتتنقل للشيفت الجديد. بترجّع { data } أو { error } */
+export async function closePreviousShiftForClaim(hotelId, date, shiftKey) {
+  const { data, error } = await supabase.rpc("close_previous_shift_for_claim", { p_hotel: hotelId ?? getActiveHotelId(), p_date: date, p_key: shiftKey });
+  return error ? { error: error.message } : { data };
+}
+
 export async function setShiftHelpers(hotelId, date, shiftKey, helpers) {
   const { data, error } = await supabase.rpc("set_shift_helpers", { p_hotel: hotelId, p_date: date, p_key: shiftKey, p_helpers: helpers });
   if (error) return { error: error.message };
