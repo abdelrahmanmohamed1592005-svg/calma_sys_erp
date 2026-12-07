@@ -50,6 +50,12 @@ test.describe("حجز الشيفت", () => {
     await login(page, "ahmed");
     await claimShift(page); await showAllRooms(page);
     const rec = await ledger(env);
+    if (myShiftKey() === "morning") {
+      // يوم جديد: الصبح بيبدأ من صفر - إيراد الليلي بيتسلّم للإدارة والفيزا من صفر
+      expect(rec.handover).toEqual({ EGP: 0 });
+      expect(rec.method_handover).toEqual({});
+      return;
+    }
     expect(rec.handover).toEqual({ EGP: 777, USD: 5 });
     expect(rec.method_handover).toEqual({ "فيزا": { EGP: 90 } });
     expect(digits(await page.locator("body").innerText())).toContain("777");
@@ -66,6 +72,14 @@ test.describe("حجز الشيفت", () => {
     await claimShift(page); await showAllRooms(page);
     const rec = await ledger(env);
     expect(rec.expense_float).toBe(true);
+    if (myShiftKey() === "morning") {
+      // يوم جديد: باقي عهدة امبارح بيرجع، والصبح بيبدأ من صفر ومايقدرش يصرف قبل ما يسجّل العهدة اللي استلمها
+      expect(rec.handover).toEqual({ EGP: 0 });
+      expect(rec.expense_handover).toEqual({});
+      await page.getByTestId("hotel-row-0").getByPlaceholder("مبلغ المصروف").fill("30");
+      await expect(toast(page)).toContainText("مش مكفّية");
+      return;
+    }
     expect(rec.handover).toEqual({ EGP: 300 });
     expect(rec.expense_handover).toEqual({ EGP: 40 });
     await expect(page.getByTestId("expense-closing-EGP")).toContainText("40");
@@ -93,7 +107,7 @@ test.describe("حجز الشيفت", () => {
     expect(prev.closed).toBe(true);
     expect(prev.closed_by).toContain("إقفال تلقائي");
     expect(prev.closing_cash).toEqual({ EGP: 50, USD: 100 });
-    expect((await ledger(env)).handover).toEqual({ EGP: 50, USD: 100 });
+    expect((await ledger(env)).handover).toEqual(myShiftKey() === "morning" ? { EGP: 0 } : { EGP: 50, USD: 100 });
   });
 });
 

@@ -519,7 +519,14 @@ describe("trackBalances - متابعة العهدة شيفت بشيفت", () => 
 
 describe("cascadeHandover - نقل العهدة بعد تصحيح يومية قديمة", () => {
   const rooms = [{ number: 601 }];
-  const mk = (date, handover) => freshShiftRecord(date, "morning", "x", "x", rooms, handover);
+  const mk = (date, handover) => ({ ...freshShiftRecord(date, "morning", "x", "x", rooms, handover), expenseFloat: false });   // شيفتات قديمة
+  it("يوم جديد: الشيفتات الجديدة مابتاخدش عهدة من اليوم اللي قبله (الصبح بيبدأ من صفر)", () => {
+    const oldT = { closingCash: { EGP: 900 }, methodClosing: {} }, newT = { closingCash: { EGP: 1100 }, methodClosing: {} };
+    const ev = { ...freshShiftRecord("2026-11-12", "evening", "x", "x", rooms, { EGP: 900 }) };
+    const nextMorning = { ...freshShiftRecord("2026-11-13", "morning", "x", "x", rooms, { EGP: 900 }) };
+    expect(cascadeHandover([ev, nextMorning], oldT, newT, "2026-11-12").map((r) => r.date)).toEqual(["2026-11-12"]);
+    expect(cascadeHandover([nextMorning], oldT, newT, "2026-11-12")).toEqual([]);
+  });
   it("العهدة المنقولة تلقائي بتتحدّث، وبيقف عند أول عهدة مكتوبة بالإيد", () => {
     const oldT = { closingCash: { EGP: 900 }, methodClosing: {} }, newT = { closingCash: { EGP: 1100 }, methodClosing: {} };
     const s1 = mk("2026-11-12", { EGP: 900 }), s2 = mk("2026-11-13", { EGP: 900 }), s3 = mk("2026-11-14", { EGP: 500 }), s4 = mk("2026-11-15", { EGP: 500 });

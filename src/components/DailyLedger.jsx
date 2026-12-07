@@ -171,7 +171,7 @@ function ExpenseFloatCard({ record, totals, locked, onChangeExpenseReceived }) {
               <div><dt>من الشيفت اللي قبله</dt><dd>{money(record.expenseHandover, cur)}</dd></div>
               <div><dt>استلمت عهدة مصاريف</dt><dd style={{ minWidth: 100 }}><NumField data-testid={"expense-received-" + cur} disabled={locked} value={record.expenseReceived?.[cur] ?? 0} onChange={(v) => onChangeExpenseReceived(cur, v)} /></dd></div>
               <div><dt>المصاريف</dt><dd>{money(totals.totalExpenses, cur)}</dd></div>
-              <div className="sep"><dt style={{ color: "var(--ink)", fontWeight: 700 }}>الباقي في عهدة المصاريف</dt><dd data-testid={"expense-closing-" + cur} style={{ color: (totals.expenseClosing?.[cur] || 0) < 0 ? "var(--rust)" : "var(--teal)", fontSize: 16 }}>{money(totals.expenseClosing, cur)}</dd></div>
+              <div className="sep"><dt style={{ color: "var(--ink)", fontWeight: 700 }}>الباقي في عهدة المصاريف{record.shiftKey === "night" ? " (بيرجع آخر اليوم)" : ""}</dt><dd data-testid={"expense-closing-" + cur} style={{ color: (totals.expenseClosing?.[cur] || 0) < 0 ? "var(--rust)" : "var(--teal)", fontSize: 16 }}>{money(totals.expenseClosing, cur)}</dd></div>
             </dl>
           </div>
         ))}
@@ -219,7 +219,7 @@ function ShiftSummaryFooter({ record, totals, locked, onChangeHandover, onAddCur
               <div><dt>منه كاش غرف في درج الخزينة</dt><dd>{money(totals.cashCollections, cur)}</dd></div>
               {(totals.cafeteriaCash?.[cur] || 0) !== 0 && <div><dt>كاش الكافيتيريا (درجها لوحده)</dt><dd data-testid={"sum-cafe-cash-" + cur}>{money(totals.cafeteriaCash, cur)}</dd></div>}
               {!record.expenseFloat && <div><dt>إجمالي المصاريف</dt><dd>{money(totals.totalExpenses, cur)}</dd></div>}
-              <div className="sep"><dt style={{ color: "var(--ink)", fontWeight: 700 }}>رصيد الخزينة</dt><dd style={{ color: "var(--teal)", fontSize: 16 }}>{money(totals.closingCash, cur)}</dd></div>
+              <div className="sep"><dt style={{ color: "var(--ink)", fontWeight: 700 }}>رصيد الخزينة{record.expenseFloat && record.shiftKey === "night" ? " (اتسلّم للإدارة)" : ""}</dt><dd style={{ color: "var(--teal)", fontSize: 16 }}>{money(totals.closingCash, cur)}</dd></div>
             </dl>
           </div>
         ))}
@@ -473,6 +473,8 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
     let cursor = { date, shiftKey };
     for (let i = 0; i < 3; i++) {
       cursor = prevShiftOf(cursor.date, cursor.shiftKey);
+      // يوم جديد (قرار المالك): الصبح بيبدأ من صفر - إيراد الليلي بيتسلّم للإدارة، وباقي عهدة المصاريف بيرجع، والفيزا من صفر
+      if (cursor.date !== date) return { data: null };
       const r = await getShiftRecordStrict(cursor.date, cursor.shiftKey);
       if (r.error) return { error: r.error };
       if (!r.data) continue;

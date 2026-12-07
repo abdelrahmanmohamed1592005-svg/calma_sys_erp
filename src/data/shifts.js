@@ -100,7 +100,7 @@ export async function applyCorrection(oldRec, newRec, opts = {}) {
   const order = { morning: 0, evening: 1, night: 2 };
   const following = (later || []).filter((r) => r.date > newRec.date || (r.date === newRec.date && order[r.shiftKey] > order[newRec.shiftKey]));
   let moved = 0, stoppedAt = null;
-  for (const rec of cascadeHandover(following, oldT, newT)) {
+  for (const rec of cascadeHandover(following, oldT, newT, newRec.date)) {
     const r = await correctShiftRecord({ ...rec, ...(rec.closed ? computeShiftTotals(rec) : {}) }, rec.updatedAt, opts.rpc);
     if (!r.data) { stoppedAt = rec.date; break; }
     moved += 1;

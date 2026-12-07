@@ -391,13 +391,16 @@ export function blankShiftRecord(rec) {
 /* لما يومية قديمة تتصحّح ورصيد إقفالها يتغيّر: الشيفتات اللي بعدها اللي عهدتها كانت منقولة تلقائي من الرصيد القديم
    (يعني = رصيد إقفال اللي قبلها بالظبط) بتتنقل لها العهدة الجديدة، وهكذا لحد أول شيفت الموظف كتب عهدته بإيده (بيقف عنده).
    following: الشيفتات اللي بعد المصحّح مرتّبة زمنيًا. بترجّع السجلات اللي اتغيّرت بس (بعهدتها الجديدة). */
-export function cascadeHandover(following, oldTotals, newTotals) {
+export function cascadeHandover(following, oldTotals, newTotals, startDate) {
   const same = (a, b) => currencyKeysOf(a, b).every((c) => Math.abs((Number(a?.[c]) || 0) - (Number(b?.[c]) || 0)) < 0.005);
   const methodsOf = (...os) => new Set(os.flatMap((o) => Object.keys(o || {})));
   const sameMethods = (a, b) => [...methodsOf(a, b)].every((m) => same(a?.[m], b?.[m]));
   const changed = [];
-  let prevOld = oldTotals, prevNew = newTotals;
+  let prevOld = oldTotals, prevNew = newTotals, prevDate = startDate;
   for (const rec of following || []) {
+    // يوم جديد (قرار المالك): الصبح بيبدأ من صفر - الخزينة والفيزا وعهدة المصاريف مابيتنقلوش من يوم ليوم في الشيفتات الجديدة
+    if (rec.expenseFloat && prevDate && rec.date !== prevDate) break;
+    prevDate = rec.date;
     const cashDiff = !same(prevOld.closingCash, prevNew.closingCash), methDiff = !sameMethods(prevOld.methodClosing, prevNew.methodClosing);
     const expDiff = !!(prevOld.expenseClosing || prevNew.expenseClosing) && !same(prevOld.expenseClosing, prevNew.expenseClosing);
     if (!cashDiff && !methDiff && !expDiff) break;
