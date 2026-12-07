@@ -310,7 +310,7 @@ export function ReportsPanel({ rooms: hotelRoomsProp, bookings: hotelBookingsPro
                 <thead><tr><th className="cx-th">الشيفت</th><th className="cx-th">الموظف</th><th className="cx-th">الحالة</th><th className="cx-th">التحصيل</th><th className="cx-th">المصاريف</th><th className="cx-th">رصيد الخزينة</th><th className="cx-th">متابعة</th></tr></thead>
                 <tbody>
                   {dayHotels.flatMap((h) => SHIFTS.map((s) => { const r = dayRecord(h.id, s.key); const lbl = group ? `${h.name} - ${s.label}` : s.label; if (!r) return (<tr key={h.id + s.key}><td>{lbl}</td><td colSpan={6} style={{ color: "var(--muted)" }}>لا يوجد سجل</td></tr>); const t = r.closed ? r : computeShiftTotals(r);
-                    return (<tr key={h.id + s.key}><td>{lbl}</td><td>{r.staffName}</td><td>{r.closed ? "مقفول" : "مفتوح"}</td><td><MoneyLines obj={t.totalCollections} /></td><td><MoneyLines obj={t.totalExpenses} /></td><td style={{ fontWeight: 700 }}><MoneyLines obj={t.closingCash} /></td><td>{r.flagged ? <AlertTriangle size={14} color="#A8503B" /> : "—"}</td></tr>);
+                    return (<tr key={h.id + s.key}><td>{lbl}</td><td>{r.staffName}</td><td>{r.closed ? "مقفول" : "مفتوح"}</td><td><MoneyLines obj={t.totalCollections} /></td><td><MoneyLines obj={t.totalExpenses} />{r.expenseFloat && <div data-testid="report-expense-closing" style={{ fontSize: 11.5, color: "var(--muted)" }}>باقي عهدة المصاريف: <MoneyLines obj={t.expenseClosing || computeShiftTotals(r).expenseClosing} /></div>}</td><td style={{ fontWeight: 700 }}><MoneyLines obj={t.closingCash} /></td><td>{r.flagged ? <AlertTriangle size={14} color="#A8503B" /> : "—"}</td></tr>);
                   }))}
                 </tbody>
               </table>

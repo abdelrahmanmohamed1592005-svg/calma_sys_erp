@@ -62,7 +62,7 @@ describe("تقرير الأونر - كشف الغرف", () => {
 
 describe("تقرير الأونر - ورقة الشيفت", () => {
   it("المربعات زي الورق: الأربعة الأولى كاش بالجنيه (عهدة + تحصيل - مصاريف = رصيد)، والفيزا تحصيل الشيفت بس، والعملة، وإجمالي الكافيتيريا", () => {
-    const rec = freshShiftRecord(DAY, "morning", "أحمد", "ahmed", rooms, { EGP: 500 }, { "فيزا": { EGP: 6245 } });
+    const rec = { ...freshShiftRecord(DAY, "morning", "أحمد", "ahmed", rooms, { EGP: 500 }, { "فيزا": { EGP: 6245 } }), expenseFloat: false };   // شيفت قديم
     rec.rows[0] = { ...rec.rows[0], collectionAmt: 3200, collectionMethod: "فيزا", collectionCurrency: "EGP", paymentDetails: { senderNumber: "1234" } };
     rec.rows.push({ ...emptyLedgerRow(610), collectionAmt: 1261, collectionMethod: "كاش", collectionCurrency: "EGP" });
     rec.rows[1] = { ...rec.rows[1], collectionAmt: 50, collectionMethod: "كاش", collectionCurrency: "EUR" };
@@ -86,6 +86,16 @@ describe("تقرير الأونر - ورقة الشيفت", () => {
     ]);
     expect(Object.fromEntries(sheet.head)).toMatchObject({ "الاسم": "أحمد + سارة", "معاد الشيفت": "8ص - 4م", "الحالة": "لسه مفتوح" });
     expect(sheet.notes).toEqual(["ملاحظات: تمام"]);
+  });
+
+  it("عهدة المصاريف: الرصيد مابيتخصمش منه المصاريف، وفيه سطرين للعهدة المستلمة والباقي", () => {
+    const rec = freshShiftRecord(DAY, "morning", "أحمد", "ahmed", rooms, { EGP: 500 }, {}, { EGP: 20 });
+    rec.expenseReceived = { EGP: 100 };
+    rec.hotelRows = [{ ...emptyLedgerRow("فندق"), expenseDesc: "مكوى", expenseAmt: 70 }];
+    const m = Object.fromEntries(buildShiftSheet({ record: rec, rooms }).summary.map(([l, v]) => [l, stripMarks(v)]));
+    expect(m["رصيد الخزينة"]).toBe("500 EGP");
+    expect(m["عهدة مصاريف (منقولة + مستلمة)"]).toBe("120 EGP");
+    expect(m["باقي عهدة المصاريف"]).toBe("50 EGP");
   });
 
   it("مدفوع قبل السيستم مابيظهرش في تقرير الأونر (المدفوع بس)", () => {

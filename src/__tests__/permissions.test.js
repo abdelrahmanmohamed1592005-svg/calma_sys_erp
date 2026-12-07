@@ -54,7 +54,7 @@ describe("permission matrix sanity", () => {
 
 describe("booking sources are a fixed list of 5", () => {
   it("contains exactly the 5 approved sources", () => {
-    expect(BOOKING_SOURCES).toEqual(["مباشر", "سوشيال ميديا", "Booking.com", "Expedia", "Trip.com"]);
+    expect(BOOKING_SOURCES).toEqual(["مباشر", "سوشيال ميديا", "Booking.com", "Expedia", "Trip.com", "أخرى"]);
   });
 
   it("sourceOptionsFor keeps a legacy value visible without adding it permanently to the list", () => {
@@ -71,5 +71,13 @@ describe("booking sources are a fixed list of 5", () => {
 describe("refund decision permission", () => {
   it("رد الفلوس مقفول: مفيش دور معاه صلاحية قرار رد", () => {
     Object.values(PERMISSIONS).forEach((p) => expect(p.decideRefund).toBeUndefined());
+  });
+});
+
+describe("جهة الحجز أخرى", () => {
+  it("بتتعرض بملحوظتها", async () => {
+    const { sourceLabel } = await import("../domain/constants");
+    expect(sourceLabel({ source: "أخرى", sourceNote: "سمسار - أحمد" })).toBe("أخرى - سمسار - أحمد");
+    expect(sourceLabel({ source: "مباشر" })).toBe("مباشر");
   });
 });

@@ -326,3 +326,41 @@ test.describe("الجهاز المشترك: الموظف مايختارش شيف
     expect((await env.q("select count(*)::int n from shift_claims"))[0].n).toBe(0);   // لسه ماختارش حاجة
   });
 });
+
+test.describe("نقل نزيل لفندق تاني في نص الإقامة", () => {
+  test("الموظف ينقل نزيل من Calma لـ Revento: الحجز بيتقسم، والفلوس الزيادة بتتحوّل ليومية Revento، والأكواد فاضية", async ({ page, env }) => {
+    await users(env);
+    const id = await env.seedBooking({ room: 610, guest: "Transfer Guest", start: -2, nights: 5, price: 100, paid: 400, status: "تم تسجيل الدخول" });
+    await env.q("update bookings set guest_codes = '[\"A1\"]'::jsonb where id = $1", [id]);
+    await env.seedShift("sara", { hotel: 2 });                       // شيفت مفتوح في Revento
+    await page.goto("/");
+    await login(page, "ahmed");
+    await claimShift(page);
+    await goTab(page, "لوحة الغرف");
+    await openRoom(page, 610);
+    await page.getByTestId("hotel-transfer-open").click();
+    const panel = page.getByTestId("hotel-transfer-panel");
+    await panel.getByTestId("transfer-hotel").selectOption({ label: "Revento" });
+    await expect(panel.getByTestId("transfer-date")).toHaveValue(cairoDate(0));
+    await panel.getByTestId("transfer-room").selectOption("220");
+    // المعاينة: ليلتين هنا (200) و٣ هناك (300)، والمدفوع 400 → 200 بتتحوّل
+    const pv = digits(await panel.getByTestId("transfer-preview").innerText());
+    expect(pv).toContain("هنا:2ليلة(200USD)");
+    expect(pv).toContain("Revento:3ليلة(300USD)");
+    expect(pv).toContain("فلوسهتتحوّل:200USD");
+    await panel.getByTestId("transfer-confirm").click();
+    await expect(toast(page)).toContainText("اتنقل Transfer Guest لـ Revento غرفة 220");
+
+    const [b1] = await env.q("select * from bookings where id = $1", [id]);
+    expect([b1.checkout, Number(b1.total_room), Number(b1.amount_paid), b1.status]).toEqual([cairoDate(0), 200, 200, "تم تسجيل الخروج"]);
+    const [b2] = await env.q("select * from bookings where transferred_from = $1", [id]);
+    expect([b2.hotel_id, b2.room, b2.checkin, b2.checkout, Number(b2.total_room), Number(b2.amount_paid), b2.currency, b2.status, b2.guest_name]).toEqual([2, 220, cairoDate(0), cairoDate(3), 300, 200, "USD", "تم تسجيل الدخول", "Transfer Guest"]);
+    expect(b2.guest_codes).toEqual([]);
+    const [calma] = await env.q("select rows from shift_records where hotel_id = 1 and staff_username = 'ahmed'");
+    expect(calma.rows.filter((r) => r.bookingId === id).map((r) => Number(r.collectionAmt))).toEqual([-200]);
+    const [rev] = await env.q("select rows from shift_records where hotel_id = 2");
+    const inRow = rev.rows.find((r) => r.bookingId === b2.id);
+    expect(Number(inRow.collectionAmt)).toBe(200);
+    expect(inRow.collectionDesc).toContain("تحويل من فندق Calma");
+  });
+});

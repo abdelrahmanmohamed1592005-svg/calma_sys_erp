@@ -38,6 +38,10 @@ export const recordBookingPaymentFx = ({ bookingId, amount, currency, rate, meth
 export const moveBookingRoom = ({ bookingId, room, expectedUpdatedAt }) =>
   rpc("move_booking_room", { p_booking: bookingId, p_room: Number(room), p_expected: expectedUpdatedAt || null });
 
+/* نقل النزيل لفندق تاني من يوم معيّن: الحجز بيتقسم، والفلوس الزيادة بتتحوّل ليومية الشيفت المفتوح هناك */
+export const transferBookingToHotel = ({ bookingId, room, date, method, expectedUpdatedAt }) =>
+  rpc("transfer_booking_to_hotel", { p_booking: bookingId, p_room: Number(room), p_date: date, p_method: method || "كاش", p_expected: expectedUpdatedAt || null });
+
 /* تعديل عملة الحجز (الأرقام زي ما هي) - بتتغيّر في الحجز وفي صفوف اليومية المفتوحة بتاعته مع بعض */
 export const changeBookingCurrency = ({ bookingId, currency, expectedUpdatedAt }) =>
   rpc("change_booking_currency", { p_booking: bookingId, p_currency: currency, p_expected: expectedUpdatedAt || null });

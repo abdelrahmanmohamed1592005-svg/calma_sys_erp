@@ -163,7 +163,7 @@ test.describe("التسكين المكرر في لوحة الغرف واليوم
 });
 
 test.describe("مصاريف الفندق في اليومية (الفندق بيصرف بس)", () => {
-  test("الموظف يضيف بنود مصاريف فندق: بتتخصم من الخزينة وبتدخل الإجماليات والتقارير، ومفيش خانات إيراد", async ({ page, env }) => {
+  test("الموظف يضيف بنود مصاريف فندق: بتتخصم من عهدة المصاريف وبتدخل الإجماليات والتقارير، ومفيش خانات إيراد", async ({ page, env }) => {
     await users(env);
     await page.goto("/");
     await login(page, "ahmed");
@@ -173,6 +173,11 @@ test.describe("مصاريف الفندق في اليومية (الفندق بي�
     const hotel = page.getByTestId("hotel-rows");
     await expect(hotel).toContainText("مصاريف الفندق");
     await expect(hotel.getByPlaceholder("مبلغ الإيراد")).toHaveCount(0);     // الفندق مابيستلمش - مفيش إيراد
+    // عهدة المصاريف: 200 جنيه + 50 دولار
+    await page.getByTestId("expense-received-EGP").fill("200");
+    await page.getByLabel("عملة عهدة المصاريف").selectOption("USD");
+    await page.getByTestId("expense-received-USD").fill("50");
+    await expect.poll(async () => JSON.stringify((await env.q("select expense_received from shift_records"))[0]?.expense_received), { timeout: 8000 }).toBe(JSON.stringify({ EGP: 200, USD: 50 }));
     const row0 = page.getByTestId("hotel-row-0");
     await row0.locator("select.cx-select").nth(0).selectOption("كهرباء ومياه");
     await row0.getByPlaceholder("بيان المصروف").fill("فاتورة الكهرباء");
@@ -190,9 +195,9 @@ test.describe("مصاريف الفندق في اليومية (الفندق بي�
     expect(Number(rec.hotel_rows[0].expenseAmt)).toBe(120);
     expect(Number(rec.hotel_rows[0].collectionAmt) || 0).toBe(0);
     expect(rec.hotel_rows[1]).toMatchObject({ expenseCategory: "نظافة", expenseCurrency: "USD" });
-    // رصيد الخزينة: -120 جنيه، و -30 دولار
-    const egp = page.locator(`xpath=//div[./div[normalize-space(.)='جنيه (EGP)']]`).last();
-    expect(digits(await egp.innerText())).toContain("رصيدالخزينة-120");
+    // عهدة المصاريف: 200 - 120 = 80 جنيه، و 50 - 30 = 20 دولار (الخزينة مابتتخصمش)
+    await expect(page.getByTestId("expense-closing-EGP")).toContainText("80");
+    await expect(page.getByTestId("expense-closing-USD")).toContainText("20");
     // قفل الشيفت بيحفظ الإجماليات شاملة بنود الفندق
     await page.getByRole("button", { name: /إقفال الشيفت/ }).click();
     await expect(page.getByText(/أُقفل بواسطة/)).toBeVisible();
@@ -200,7 +205,8 @@ test.describe("مصاريف الفندق في اليومية (الفندق بي�
     expect(closed.total_expenses).toEqual({ EGP: 120, USD: 30 });
     expect(closed.total_collections.EGP || 0).toBe(0);
     expect(closed.by_category).toEqual({ "كهرباء ومياه": { EGP: 120 }, "نظافة": { USD: 30 } });
-    expect(closed.closing_cash).toEqual({ EGP: -120, USD: -30 });
+    expect(closed.expense_closing).toEqual({ EGP: 80, USD: 20 });
+    expect(Number(closed.closing_cash.EGP) || 0).toBe(0);
     await expect(page.getByTestId("hotel-row-add")).toHaveCount(0);       // اتقفل
     await logout(page);
 

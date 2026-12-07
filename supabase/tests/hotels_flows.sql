@@ -216,3 +216,62 @@ select t.reject('FX1 صف بسعر صرف مقابله غلط مرفوض', t.mai
   where hotel_id = 1 and date = hotel_today() and shift_key = 'evening'$q$), 'مش مطابق');
 select t.pass('FX1 صف بسعر صرف مقابله صح', t.maint_sql($q$update shift_records set rows = rows || '[{"room": 601, "bookingId": "x", "collectionAmt": 108, "collectionCurrency": "EGP", "fxRate": 54, "fxBookingCurrency": "USD", "fxCovered": 2}]'::jsonb
   where hotel_id = 1 and date = hotel_today() and shift_key = 'evening'$q$));
+-- عهدة المصاريف (قرار المالك): المصاريف من درج لوحده، والخزينة = العهدة + التحصيل الكاش بس
+select t.eqn('EX1 الشيفتات القديمة بحسابها القديم (المصاريف من الخزينة)',
+  (select (calma_record_totals('[{"room":601,"collectionAmt":100,"collectionCurrency":"EGP","collectionMethod":"كاش","expenseAmt":30,"expenseCurrency":"EGP"}]', '[]', '[]', '[]', '{"EGP":20}', '{}', false, '{}', '{}') -> 'closing_cash' ->> 'EGP')::numeric), 90);
+select t.eqn('EX1 عهدة المصاريف: الخزينة مابتخصمش المصاريف',
+  (select (calma_record_totals('[{"room":601,"collectionAmt":100,"collectionCurrency":"EGP","collectionMethod":"كاش","expenseAmt":30,"expenseCurrency":"EGP"}]', '[]', '[]', '[]', '{"EGP":20}', '{}', true, '{"EGP":10}', '{"EGP":50}') -> 'closing_cash' ->> 'EGP')::numeric), 120);
+select t.eqn('EX1 الباقي في عهدة المصاريف = اللي اتنقل + اللي اتستلم - المصاريف',
+  (select (calma_record_totals('[{"room":601,"collectionAmt":100,"collectionCurrency":"EGP","collectionMethod":"كاش","expenseAmt":30,"expenseCurrency":"EGP"}]', '[]', '[]', '[]', '{"EGP":20}', '{}', true, '{"EGP":10}', '{"EGP":50}') -> 'expense_closing' ->> 'EGP')::numeric), 30);
+select t.pass('EX2 شيفت بنظام عهدة المصاريف', t.maint_sql($q$insert into shift_records(hotel_id, date, shift_key, staff_name, staff_username, rows, expense_float, expense_received)
+  values (1, hotel_today() - 20, 'morning', 'hs1', 'hs1', '[]'::jsonb, true, '{"EGP": 100}'::jsonb)$q$));
+create function t.as_sub_sql(u text, q text) returns text language plpgsql as $$
+begin
+  execute 'reset role';
+  perform set_config('request.jwt.claim.sub', (select id::text from profiles where username = u), false);
+  execute q;
+  perform set_config('request.jwt.claim.sub', '', false);
+  return null;
+exception when others then
+  perform set_config('request.jwt.claim.sub', '', false);
+  return sqlerrm;
+end $$;
+select t.pass('EX2 الموظف (بصلاحيته) يشغّل عهدة المصاريف في شيفته ويصرف منها', t.dml('hs1', $q$update shift_records set expense_float = true, expense_received = '{"EGP": 10}'::jsonb, hotel_rows = '[{"room":"فندق","expenseAmt":5,"expenseCurrency":"EGP"}]'::jsonb where hotel_id = 1 and date = hotel_today() and shift_key = 'evening'$q$));
+select t.reject('EX2 الموظف (بصلاحيته) مايصرفش أكتر من العهدة', t.dml('hs1', $q$update shift_records set hotel_rows = '[{"room":"فندق","expenseAmt":50,"expenseCurrency":"EGP"}]'::jsonb where hotel_id = 1 and date = hotel_today() and shift_key = 'evening'$q$), 'مش مكفّية');
+select t.pass('EX2 (رجّع الشيفت زي ما كان)', t.maint_sql($q$update shift_records set expense_float = false, expense_received = '{}'::jsonb, hotel_rows = '[]'::jsonb where hotel_id = 1 and date = hotel_today() and shift_key = 'evening'$q$));
+select t.pass('EX2 مصروف جوه العهدة يتسجّل', t.as_sub_sql('hs1', $q$update shift_records set rows = '[{"room":601,"expenseAmt":80,"expenseCurrency":"EGP"}]'::jsonb where hotel_id = 1 and date = hotel_today() - 20 and shift_key = 'morning'$q$));
+select t.reject('EX2 مصروف أكبر من رصيد العهدة مرفوض', t.as_sub_sql('hs1', $q$update shift_records set rows = '[{"room":601,"expenseAmt":130,"expenseCurrency":"EGP"}]'::jsonb where hotel_id = 1 and date = hotel_today() - 20 and shift_key = 'morning'$q$), 'مش مكفّية');
+select t.reject('EX2 مصروف بعملة مفيهاش عهدة مرفوض', t.as_sub_sql('hs1', $q$update shift_records set rows = rows || '[{"room":602,"expenseAmt":5,"expenseCurrency":"USD"}]'::jsonb where hotel_id = 1 and date = hotel_today() - 20 and shift_key = 'morning'$q$), 'مش مكفّية');
+select t.pass('EX2 بعد ما يسجّل عهدة زيادة المصروف الكبير يتسجّل', t.as_sub_sql('hs1', $q$update shift_records set expense_received = '{"EGP": 150}'::jsonb, rows = '[{"room":601,"expenseAmt":130,"expenseCurrency":"EGP"}]'::jsonb where hotel_id = 1 and date = hotel_today() - 20 and shift_key = 'morning'$q$));
+select t.pass('EX3 القفل التلقائي بيحسب باقي عهدة المصاريف', t.maint_sql($q$update shift_records set closed = false where hotel_id = 1 and date = hotel_today() - 20 and shift_key = 'morning'$q$));
+select t.chk('EX3 اتقفل', (select calma_auto_close_stale_shifts() from (select t.as_user('st1')) x) >= 1);
+reset role;
+select t.eqn('EX3 الباقي في العهدة اتحفظ', (select (expense_closing ->> 'EGP')::numeric from shift_records where hotel_id = 1 and date = hotel_today() - 20 and shift_key = 'morning'), 20);
+-- نقل النزيل لفندق تاني في نص الإقامة (قرار المالك): الحجز بيتقسم والفلوس الزيادة بتتنقل ليومية الفندق التاني
+select t.pass('TR1 حجز في Calma 5 ليالي (دخل من يومين)', t.ins('res1', 'TR1', 613, -2, 3, 100, 500));
+select t.pass('TR1 تسجيل دخول', t.upd('hs1', 'TR1', 'status = ''تم تسجيل الدخول'''));
+select t.pass('TR1 دفع 400', t.pay('hs1', 'TR1', 400));
+select t.reject('TR2 يوم النقل = يوم الدخول مرفوض', t.try('hs1', format($q$select transfer_booking_to_hotel(%L, 220, hotel_today() - 2)$q$, (select id from t.ids where name = 'TR1'))), 'بعد يوم الدخول');
+select t.reject('TR2 غرفة في نفس الفندق مرفوضة', t.try('hs1', format($q$select transfer_booking_to_hotel(%L, 611, hotel_today())$q$, (select id from t.ids where name = 'TR1'))), 'نفس الفندق');
+select t.reject('TR2 مدير عام مالوش نقل', t.try('gm1', format($q$select transfer_booking_to_hotel(%L, 220, hotel_today())$q$, (select id from t.ids where name = 'TR1'))), 'صلاحية');
+select t.reject('TR2 فندق مفيهوش شيفت مفتوح والفلوس هتتنقل: مرفوض', t.try('hs1', format($q$select transfer_booking_to_hotel(%L, 421, hotel_today())$q$, (select id from t.ids where name = 'TR1'))), 'مفيش شيفت مفتوح');
+select t.pass('TR3 (مدير الحجوزات يفتح شيفت Revento تاني)', t.dml('res1', $q$update shift_records set closed = false where hotel_id = 2 and date = hotel_today() and shift_key = 'evening'$q$));
+select t.pass('TR3 hs1 ينقل النزيل لـ Revento غرفة 220 من النهارده', t.try('hs1', format($q$select transfer_booking_to_hotel(%L, 220, hotel_today())$q$, (select id from t.ids where name = 'TR1'))));
+insert into t.ids select 'TR1b', id from bookings where transferred_from = (select id from t.ids where name = 'TR1');
+select t.eq('TR3 الحجز الأولاني: لحد النهارده بليلتين وخرج', (select checkout::text || '|' || trim_scale(total_room)::text || '|' || trim_scale(amount_paid)::text || '|' || status from bookings where id = (select id from t.ids where name = 'TR1')),
+  (hotel_today())::text || '|200|200|تم تسجيل الخروج');
+select t.eq('TR3 الحجز التاني: Revento من النهارده لآخر الإقامة بنفس السعر والعملة والفلوس الزيادة',
+  (select hotel_id || '|' || room || '|' || checkin::text || '|' || checkout::text || '|' || trim_scale(total_room)::text || '|' || trim_scale(price_night)::text || '|' || currency || '|' || trim_scale(amount_paid)::text || '|' || status || '|' || guest_name || '|' || guest_codes::text from bookings where id = (select id from t.ids where name = 'TR1b')),
+  '2|220|' || hotel_today()::text || '|' || (hotel_today() + 3)::text || '|300|100|USD|200|تم تسجيل الدخول|TR1|[]');
+select t.chk('TR3 الحجزين مربوطين ببعض', (select transferred_to = (select id from t.ids where name = 'TR1b') from bookings where id = (select id from t.ids where name = 'TR1')));
+select t.chk('TR3 الحجز التاني ليه كود من الفندق التاني', (select coalesce(code, '') <> '' from bookings where id = (select id from t.ids where name = 'TR1b')));
+select t.eqn('TR4 يومية Calma: صف "تحويل لفندق" بالسالب', (select calma_num(e ->> 'collectionAmt') from shift_records s, jsonb_array_elements(s.rows) e
+  where s.hotel_id = 1 and s.date = hotel_today() and s.shift_key = 'evening' and e ->> 'bookingId' = (select id::text from t.ids where name = 'TR1') and e ->> 'collectionDesc' like 'تحويل إلى فندق Revento%'), -200);
+select t.eqn('TR4 يومية Revento: صف "تحويل من فندق" بالموجب على الحجز الجديد', (select calma_num(e ->> 'collectionAmt') from shift_records s, jsonb_array_elements(s.rows) e
+  where s.hotel_id = 2 and s.date = hotel_today() and s.shift_key = 'evening' and e ->> 'bookingId' = (select id::text from t.ids where name = 'TR1b') and e ->> 'collectionDesc' like 'تحويل من فندق Calma%'), 200);
+select t.reject('TR5 الحجز اتنقل قبل كده', t.try('hs1', format($q$select transfer_booking_to_hotel(%L, 221, hotel_today())$q$, (select id from t.ids where name = 'TR1'))), 'خروج');
+select t.pass('TR5 محاولة شيل الربط بالإيد (بتتتجاهل)', t.upd('res1', 'TR1b', 'transferred_from = null'));
+select t.chk('TR5 الربط فضل زي ما هو', (select transferred_from is not null from bookings where id = (select id from t.ids where name = 'TR1b')));
+select t.pass('TR6 حجز مافيهوش فلوس يتنقل حتى لو مفيش شيفت مفتوح هناك', t.ins('res1', 'TR6', 612, -1, 2, 100, 300));
+select t.pass('TR6 نقل لـ Park Plaza', t.try('res1', format($q$select transfer_booking_to_hotel(%L, 422, hotel_today() + 1)$q$, (select id from t.ids where name = 'TR6'))));
+select t.eq('TR6 الحجز الأولاني لسه في الإقامة (النقل بكره)', (select checkout::text || '|' || status from bookings where id = (select id from t.ids where name = 'TR6')), (hotel_today() + 1)::text || '|مؤكد');

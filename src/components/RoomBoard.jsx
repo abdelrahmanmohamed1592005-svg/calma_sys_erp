@@ -2,11 +2,12 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { Pencil, Check, X, Plus, ArrowLeftRight, Eye, AlertTriangle, Search, Wallet, Receipt, BedDouble, CalendarDays, Moon, Users, Hash, LogIn, LogOut } from "lucide-react";
 import { bookingFxRate, fmt, emptyMoney, currencyKeysOf, computeShiftTotals, bookingGrandTotal, bookingAmountDue, bookingDueLines, formatMoneyLines, COMMON_CURRENCIES, PAYMENT_METHODS, emptyPaymentDetails, cleanPaymentDetailsFor, validatePaymentDetailsFor, describePaymentDetails, ONLINE_METHODS } from "../domain/money";
 import { todayStr, shiftDayNow, nightsBetween, addDays, beforeCheckoutHour, beforeExtendCutoff, uid } from "../domain/dates";
-import { SHIFTS, STATUS_COLORS, MANUAL_STATUS_OPTIONS, roomLabel } from "../domain/constants";
+import { SHIFTS, STATUS_COLORS, MANUAL_STATUS_OPTIONS, roomLabel, sourceLabel } from "../domain/constants";
 import { computeRoomStatus, roomStart, roomsOverlap, findOverlappingBooking, repricedTotalRoom, earlyLeavePatch, normalizeGuestCodes, duplicateGuestCode, findGuestCodeHits, guestCodeEntries } from "../domain/bookingLogic";
 import { getShiftRecord, getBookingPayments } from "../data/shifts";
 import { moveBookingRoom, recordVisaFee, recordPayLines, payLinesError, recordAnyPayment, ensureLineRates } from "../data/payments";
 import { useShiftGate } from "../hooks/useShiftGate";
+import { HotelTransferPanel } from "./HotelTransfer";
 import { roomOptionLabel, PayCurrencySelect, payCurrencyOptions, DateRange, RoomName, GuestCodeChips, GuestCodeHits, TwoStepButton, MoneyBox, RefundBox, PaymentDetailsInline, PayBreakdown, MoneyStack, PayLinesInline, emptyPayLine, FxRateInputs } from "./shared";
 import { sanitizeText } from "../domain/security";
 import { withBusy, guarded } from "../lib/busy";
@@ -86,6 +87,7 @@ export function RoomBoard({ jumpRoom, onJumpDone, rooms, overrides, bookings, pe
   const [fixMode, setFixMode] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveTo, setMoveTo] = useState("");
+  const [transferOpen, setTransferOpen] = useState(false);
   const [moveLock, setMoveLock] = useState(false);
   const [extPay, setExtPay] = useState([]);   // دفع التمديد دلوقتي: سطر أو أكتر (وسيلة)
   const [payMore, setPayMore] = useState([]);  // تسجيل دفعة بأكتر من وسيلة: سطور إضافية بنفس العملة
@@ -111,7 +113,7 @@ export function RoomBoard({ jumpRoom, onJumpDone, rooms, overrides, bookings, pe
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- مربوط بالغرفة وبقيم الرسوم المحفوظة عمدًا - إضافة كائن الحجز كانت هتمسح اللي الموظف بيكتبه مع كل تحديث
   useEffect(() => { if (status?.booking) setExtrasDraft({ laundry: status.booking.extras?.laundry || "", cafeteria: status.booking.extras?.cafeteria || "", tours: status.booking.extras?.tours || "", pickup: status.booking.extras?.pickup || "" }); else setExtrasDraft(null); if (status?.booking) extrasBaseRef.current = normExtras(status.booking.extras); }, [selected, status?.booking?.id]);
-  useEffect(() => { setPay({ amount: "", method: "كاش", details: emptyPaymentDetails(), currency: "" }); setAddAmt(""); setAddCur(""); setFixMode(false); setMoveOpen(false); setMoveTo(""); setExtPay([]); setExtCur(""); setExtPrice(""); setPayMore([]); }, [selected, status?.booking?.id]);
+  useEffect(() => { setPay({ amount: "", method: "كاش", details: emptyPaymentDetails(), currency: "" }); setAddAmt(""); setAddCur(""); setFixMode(false); setMoveOpen(false); setMoveTo(""); setTransferOpen(false); setExtPay([]); setExtCur(""); setExtPrice(""); setPayMore([]); }, [selected, status?.booking?.id]);
   useEffect(() => { setExtendNights(1); }, [selected, status?.booking?.id]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- مربوط بالغرفة/الحجز وعدد الأفراد وأكواده (JSON) عمدًا لنفس السبب
   useEffect(() => { if (status?.booking) setCodesDraft(normalizeGuestCodes(status.booking.guestCodes, status.booking.pax)); else setCodesDraft([]); }, [selected, status?.booking?.id, status?.booking?.pax, JSON.stringify(status?.booking?.guestCodes || [])]);
@@ -316,7 +318,7 @@ export function RoomBoard({ jumpRoom, onJumpDone, rooms, overrides, bookings, pe
         checkin: booking.checkout, checkout: newCheckout, priceNight: price, totalRoom: Math.round(price * n * 100) / 100, currency: extCur,
         extras: { laundry: 0, cafeteria: 0, tours: 0, pickup: 0 }, otherCharges: {}, earlyCheckin: { applied: false, fee: 0, note: "" },
         // الحالة حسب التاريخ: التكملة بتبدأ يوم خروج الأصل - لو لسه ماجاش "مؤكد" والقاعدة بتظبطها لما يومها ييجي
-        paymentMethod: "كاش", paymentDetails: emptyPaymentDetails(), amountPaid: 0, source: booking.source || "مباشر", status: booking.checkout > date ? "مؤكد" : "تم تسجيل الدخول",
+        paymentMethod: "كاش", paymentDetails: emptyPaymentDetails(), amountPaid: 0, source: booking.source || "مباشر", sourceNote: booking.sourceNote || "", status: booking.checkout > date ? "مؤكد" : "تم تسجيل الدخول",
         // أكواد الأفراد بتتنقل من الحجز الأصلي (ومش تكرار - نفس السلسلة)، والربط بالأصل
         approvalStatus: "approved", notes: `تكملة إقامة${booking.code ? " حجز " + booking.code : ""} بالـ ${extCur} (${n} ليلة)`, guestCodes: [...(booking.guestCodes || [])], continuesFrom: booking.id,
       };
@@ -650,7 +652,11 @@ export function RoomBoard({ jumpRoom, onJumpDone, rooms, overrides, bookings, pe
                 {perms.moveGuest && b.status !== "ملغي" && b.checkout > date && (
                   <button className="cx-btn cx-btn-outline" data-testid="move-open" style={{ fontSize: 13 }} onClick={() => { setMoveTo(""); setMoveOpen((v) => !v); }}><ArrowLeftRight size={13} /> نقل لغرفة تانية</button>
                 )}
+                {perms.moveGuest && !offShift && b.status !== "ملغي" && b.status !== "تم تسجيل الخروج" && !b.transferredTo && !b.leftEarly && !b.duplicatePlacement && nightsBetween(b.checkin, b.checkout) >= 2 && addDays(b.checkout, -1) >= date && (
+                  <button className="cx-btn cx-btn-outline" data-testid="hotel-transfer-open" style={{ fontSize: 13 }} onClick={() => { setMoveOpen(false); setTransferOpen((v) => !v); }}><ArrowLeftRight size={13} /> نقل لفندق تاني</button>
+                )}
                   </div>
+              {transferOpen && <HotelTransferPanel key={b.id} booking={b} showToast={showToast} onLog={onLog} onRefresh={onRefresh} onClose={() => setTransferOpen(false)} />}
               {moveOpen && b.status !== "ملغي" && (
                 <div data-testid="move-panel" style={{ background: "#fff", borderRadius: 8, padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
                   <div style={{ fontSize: 13, fontWeight: 700 }}>نقل {b.guestName} لغرفة تانية <span style={{ fontWeight: 400, color: "var(--muted)" }}>- الحجز كله بيتنقل بكل تفاصيله وفلوسه (<DateRange from={b.checkin} to={b.checkout} />)، والغرفة الجديدة بتتحجز من النهارده لحد الخروج، والغرفة دي بتفضى</span></div>
@@ -737,7 +743,7 @@ export function RoomBoard({ jumpRoom, onJumpDone, rooms, overrides, bookings, pe
 
               <Sec id="sec-info" title="بيانات الحجز">
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 8, fontSize: 13.5 }}>
-                  <div><div style={{ color: "var(--muted)", fontSize: 12 }}>مصدر الحجز</div><div style={{ fontWeight: 700 }}>{b.source}</div></div>
+                  <div><div style={{ color: "var(--muted)", fontSize: 12 }}>مصدر الحجز</div><div style={{ fontWeight: 700 }}>{sourceLabel(b)}</div></div>
                   {!online && <div><div style={{ color: "var(--muted)", fontSize: 12 }}>آخر وسيلة دفع</div><div style={{ fontWeight: 700 }}>{b.paymentMethod}</div></div>}
                   <div><div style={{ color: "var(--muted)", fontSize: 12 }}>سعر الليلة × المدة</div><div style={{ fontWeight: 700 }}>{fmt(b.priceNight)} × {nightsBetween(b.checkin, b.checkout)} = {fmt(b.totalRoom)} {b.currency}</div></div>
                   {online && b.paymentDetails?.ref && <div style={{ gridColumn: "1 / -1" }}><div style={{ color: "var(--muted)", fontSize: 12 }}>ملاحظة حجز المنصة</div><div style={{ fontWeight: 700 }}>{b.paymentDetails.ref}</div></div>}

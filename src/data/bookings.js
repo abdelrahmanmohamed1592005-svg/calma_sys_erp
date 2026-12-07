@@ -10,6 +10,9 @@ function bookingFromRow(r) {
     earlyCheckin: r.early_checkin || { applied: false, fee: 0, note: "" },
     guestCodes: Array.isArray(r.guest_codes) ? r.guest_codes.map((c) => String(c ?? "")) : [],
     continuesFrom: r.continues_from || null,
+    transferredFrom: r.transferred_from || null,
+    transferredTo: r.transferred_to || null,
+    sourceNote: r.source_note || "",   // جهة "أخرى": مين (سمسار / تبع فلان)
     fxRates: r.fx_rates && typeof r.fx_rates === "object" ? r.fx_rates : {},   // سعر العملة بالمصري على الحجز ده: { USD: 50 }   // حجز تكملة (تمديد بعملة تانية): رقم الحجز الأصلي
     paymentMethod: r.payment_method, paymentDetails: r.payment_details || { senderName: "", senderNumber: "", ref: "", onlinePaid: false },
     amountPaid: Number(r.amount_paid) || 0,
@@ -58,6 +61,7 @@ function bookingToRow(b) {
     guest_codes: Array.isArray(b.guestCodes) ? b.guestCodes : [],
     ...(b.continuesFrom ? { continues_from: b.continuesFrom } : {}),
     fx_rates: cleanFxRates(b.fxRates),
+    source_note: b.source === "أخرى" ? String(b.sourceNote || "").trim().slice(0, 120) : "",
     // حقول رد الفلوس (refund_*) مش بتتبعت من الواجهة خالص: طلب الرد بيتفتح
     // تلقائيًا في قاعدة البيانات، وقراره (رد/إبقاء) بيتم بس عن طريق
     // decideBookingRefund تحت (مدير الحجوزات بس).

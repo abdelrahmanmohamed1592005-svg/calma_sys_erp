@@ -24,6 +24,8 @@ function shiftFromRow(r) {
     // دي بتتحفظ بس وقت إقفال الشيفت (عشان تفضل ثابتة وتتقرأ في التقرير حتى
     // بعد ما تقفل)؛ للشيفت المفتوح بيتم حسابها لايف بـ computeShiftTotals.
     cashCollections: r.cash_collections, byMethodCurrency: r.by_method_currency, byCategory: r.by_category, methodClosing: r.method_closing,
+    // عهدة المصاريف (درج لوحده) - الشيفتات القديمة expenseFloat = false
+    expenseFloat: !!r.expense_float, expenseHandover: r.expense_handover || {}, expenseReceived: r.expense_received || {}, expenseClosing: r.expense_closing || null,
     updatedAt: r.updated_at,
   };
 }
@@ -37,6 +39,7 @@ function shiftToRow(rec) {
     closed_at: rec.closedAt ? new Date(rec.closedAt).toISOString() : null,
     total_expenses: rec.totalExpenses || null, total_collections: rec.totalCollections || null, closing_cash: rec.closingCash || null,
     cash_collections: rec.cashCollections || null, by_method_currency: rec.byMethodCurrency || null, by_category: rec.byCategory || null, method_closing: rec.methodClosing || null,
+    expense_float: !!rec.expenseFloat, expense_handover: rec.expenseHandover || {}, expense_received: rec.expenseReceived || {}, expense_closing: rec.expenseClosing || null,
   };
 }
 

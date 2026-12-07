@@ -3,7 +3,7 @@ import { Pencil, Ban, AlertTriangle, Check, Plus, Printer, Lock, Search, Calenda
 import { PayCurrencySelect, payCurrencyOptions, DateRange, RoomName, roomShortLabel, EmptyState, AutoText, TwoStepButton, PaymentDetailsInline, Logo, GuestCodeChips, GuestCodeHits, RefundBox, MoneyBox, PayBreakdown, PayLinesInline, emptyPayLine, FxRateInputs } from "./shared";
 import { fmt, COMMON_CURRENCIES, PAYMENT_METHODS, emptyPaymentDetails, cleanPaymentDetailsFor, validatePaymentDetailsFor, bookingAmountDue, bookingGrandTotal, bookingHasDue, bookingDueLines, formatMoneyLines, refundStatusOf, bookingFxRate, fxCurrencies, fxRatesNeeded } from "../domain/money";
 import { todayStr, addDays, nightsBetween, uid, arabicDateLong, managerCanCorrect, shiftDayNow } from "../domain/dates";
-import { sourceOptionsFor, BOOKING_STATUSES, roomLabel, SHIFTS } from "../domain/constants";
+import { sourceOptionsFor, BOOKING_STATUSES, roomLabel, SHIFTS, sourceLabel } from "../domain/constants";
 import { findOverlappingBookings, planDuplicateResolution, repricedTotalRoom, earlyLeavePatch, normalizeGuestCodes, duplicateGuestCode, findGuestCodeHits, guestCodeEntries, findGuestCodeConflict, nextGuestNumber } from "../domain/bookingLogic";
 import { useShiftGate } from "../hooks/useShiftGate";
 import { useHotel } from "../lib/hotelContext";
@@ -427,7 +427,7 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
       ? { ...emptyPaymentDetails(), onlinePaid: true, ref: sanitizeText(pd.ref, 200), onlineRoomAmount: keepCover ? Number(origPd.onlineRoomAmount) : totalRoomNum }
       : advance > 0 && !isExistingBooking ? cleanPaymentDetailsFor(payNow.method, payNow.details) : (originalBooking?.paymentDetails || emptyPaymentDetails());
     let cleaned = {
-      ...form, room: Number(form.room), guestName: sanitizeText(form.guestName, 120), phone: sanitizeText(form.phone, 40), code: sanitizeText(form.code, 60), notes: sanitizeText(form.notes, 1000),
+      ...form, room: Number(form.room), guestName: sanitizeText(form.guestName, 120), phone: sanitizeText(form.phone, 40), code: sanitizeText(form.code, 60), notes: sanitizeText(form.notes, 1000), sourceNote: sanitizeText(form.sourceNote || "", 120),
       pax: Math.max(1, Math.floor(Number(form.pax) || 1)), priceNight: priceNightNum, totalRoom: totalRoomNum, amountPaid: isExistingBooking ? Number(originalBooking?.amountPaid) || 0 : 0,
       extras: clampedExtras, earlyCheckin: { ...clampedEarlyCheckin, note: sanitizeText(clampedEarlyCheckin.note, 300) }, paymentMethod: payMethod, paymentDetails: cleanPaymentDetails, needsRoomReview: false, approvalStatus: "approved",
     };
@@ -439,6 +439,7 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
     const visaFee = advance > 0 && payNow.method === "فيزا" && (!payNow.currency || payNow.currency === form.currency) ? Math.round((Number(payNow.fee) || 0) * 100) / 100 : 0;
     if (!Number.isFinite(visaFee) || visaFee < 0) { showToast("رسوم الفيزا لازم تكون صفر أو أكتر"); return; }
     if (!cleaned.guestName) { showToast("لازم تحدد الغرفة واسم النزيل"); return; }
+    if (cleaned.source === "أخرى" && !String(cleaned.sourceNote || "").trim()) { showToast("جهة الحجز \"أخرى\": اكتب مين (مثلًا سمسار - أحمد)"); return; }
     cleaned.guestCodes = normalizeGuestCodes(Array.from({ length: cleaned.pax }, (_, i) => sanitizeText(form.guestCodes?.[i] ?? "", 40)), cleaned.pax);
     const monthClash = findGuestCodeConflict(bookings, cleaned.guestCodes, cleaned.checkin, cleaned.id);
     if (monthClash) { showToast(`الكود ${monthClash.code} مستخدم الشهر ده بالفعل (غرفة ${monthClash.room} - ${monthClash.guestName}) - اختار كود تاني`); return; }
@@ -818,7 +819,8 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
           <details data-testid="form-more" open={!!((Number(form.extras?.tours) || 0) || (Number(form.extras?.pickup) || 0) || form.earlyCheckin?.applied || form.paymentDetails?.onlinePaid || form.notes || (form.source && form.source !== "مباشر") || (form.status && form.status !== "مؤكد"))} style={{ marginTop: 10 }}>
             <summary style={{ cursor: "pointer", fontSize: 14, fontWeight: 600, color: "var(--teal)" }}>افتح الخيارات الإضافية</summary>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))", gap: 8, marginTop: 8 }}>
-              <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>جهة الحجز</label><select className="cx-select" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>{sourceOptionsFor(form.source).map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
+              <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>جهة الحجز</label><select className="cx-select" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>{sourceOptionsFor(form.source).map((s) => <option key={s} value={s}>{s}</option>)}</select>
+                {form.source === "أخرى" && <input className="cx-input" data-testid="source-note" aria-label="جهة الحجز - التفاصيل" maxLength={120} placeholder="مين؟ مثلًا: سمسار - أحمد / تبع فلان" style={{ marginTop: 4 }} value={form.sourceNote || ""} onChange={(e) => setForm({ ...form, sourceNote: e.target.value })} />}</div>
               {perms.editBookings && <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>الحالة</label><select className="cx-select" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>{BOOKING_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></div>}
             </div>
           <div className="cx-card" style={{ marginTop: 10, padding: 10, background: "var(--paper2)" }}>
@@ -919,7 +921,7 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
                   <span><Moon size={14} aria-hidden="true" />{nightsBetween(b.checkin, b.checkout)} ليلة</span>
                   <span><Users size={14} aria-hidden="true" />{b.pax} فرد</span>
                   {!b.paymentDetails?.onlinePaid && <span><CreditCard size={14} aria-hidden="true" />{b.paymentMethod}</span>}
-                  <span><Globe size={14} aria-hidden="true" />{b.source}</span>
+                  <span><Globe size={14} aria-hidden="true" />{sourceLabel(b)}</span>
                 </div>
                 <GuestCodeChips codes={guestCodeEntries(b)} />
               </div>
