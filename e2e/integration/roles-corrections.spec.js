@@ -916,12 +916,12 @@ test("تمديد بعملة تانية: الليالي الجديدة بتتسج
   await page.getByTestId("extend-go").click();
   await expect(toast(page)).toContainText("حجز تكملة");
   const orig = (await env.q("select checkout::text, currency, total_room::float from bookings where id = $1", [b]))[0];
-  expect(orig).toEqual({ checkout: cairoDate(1), currency: "USD", total_room: 80 });            // الحجز الأصلي زي ما هو
+  expect(orig).toEqual({ checkout: addDaysStr(shiftDay(), 1), currency: "USD", total_room: 80 });            // الحجز الأصلي زي ما هو
   const cont = (await env.q("select checkin::text, checkout::text, currency, total_room::float, amount_paid::float from bookings where guest_name = 'Dollar Guest' and id <> $1", [b]))[0];
-  expect(cont).toEqual({ checkin: cairoDate(1), checkout: cairoDate(2), currency: "EGP", total_room: 1900, amount_paid: 1900 });
+  expect(cont).toEqual({ checkin: addDaysStr(shiftDay(), 1), checkout: addDaysStr(shiftDay(), 2), currency: "EGP", total_room: 1900, amount_paid: 1900 });
   // مربوطة بالأصل وأخدت أكواده، وحالتها "مؤكد" لحد ما يومها ييجي
   const link = (await env.q("select continues_from, guest_codes, status from bookings where guest_name = 'Dollar Guest' and id <> $1", [b]))[0];
-  expect(link).toEqual({ continues_from: b, guest_codes: ["DG1"], status: "مؤكد" });
+  expect(link).toEqual({ continues_from: b, guest_codes: ["DG1"], status: addDaysStr(shiftDay(), 1) > cairoDate(0) ? "مؤكد" : "تم تسجيل الدخول" });   // بعد نص الليل يومها بيبقى النهارده
   // يومها جه: الحالة بتتظبط لوحدها مع التحميل
   await env.q("update bookings set checkout = $2 where id = $1", [b, cairoDate(0)]);
   await env.q("update bookings set checkin = $2 where continues_from = $1", [b, cairoDate(0)]);

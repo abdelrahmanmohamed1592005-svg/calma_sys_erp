@@ -5100,7 +5100,7 @@ declare
   new_rows jsonb; new_caf jsonb; el jsonb; i int; oc jsonb;
   first_closed date; f_date date; f_ord int; l_date date; l_ord int;
   hit boolean; take_c boolean; take_m boolean; old_t jsonb; new_t jsonb; prev_old jsonb; prev_new jsonb;
-  n_hand jsonb; n_mh jsonb; fixed int := 0;
+  n_hand jsonb; n_mh jsonb; fixed int := 0; prev_d date; day_cut boolean;
 begin
   if not (is_staff() or is_reservations_manager()) then raise exception 'تعديل عملة الحجز من صلاحية موظف الشيفت أو مدير الحجوزات'; end if;
   if cur not in ('EGP', 'USD', 'EUR', 'SAR', 'GBP') then raise exception 'اختار عملة صالحة'; end if;
@@ -5161,9 +5161,11 @@ begin
       end loop;
       if not hit then new_rows := sr.rows; new_caf := sr.cafeteria_rows; end if;
       old_t := calma_record_totals(sr.rows, sr.cafeteria, sr.cafeteria_rows, sr.hotel_rows, sr.handover, sr.method_handover, sr.expense_float, sr.expense_handover, sr.expense_received);
-      take_c := prev_old is not null and not calma_money_same(prev_old -> 'closing_cash', prev_new -> 'closing_cash')
+      -- يوم جديد (قرار المالك): الصبح بيبدأ من صفر - مفيش عهدة بتتنقل من يوم ليوم في الشيفتات الجديدة
+      day_cut := coalesce(sr.expense_float, false) and prev_d is not null and sr.date <> prev_d;
+      take_c := not day_cut and prev_old is not null and not calma_money_same(prev_old -> 'closing_cash', prev_new -> 'closing_cash')
                 and calma_money_same(case when jsonb_typeof(sr.handover) = 'object' then sr.handover else jsonb_build_object('EGP', calma_num(sr.handover #>> '{}')) end, prev_old -> 'closing_cash');
-      take_m := prev_old is not null and not calma_methods_same(prev_old -> 'method_closing', prev_new -> 'method_closing')
+      take_m := not day_cut and prev_old is not null and not calma_methods_same(prev_old -> 'method_closing', prev_new -> 'method_closing')
                 and calma_methods_same(sr.method_handover, prev_old -> 'method_closing');
       n_hand := case when take_c then prev_new -> 'closing_cash' else sr.handover end;
       n_mh := case when take_m then prev_new -> 'method_closing' else sr.method_handover end;
@@ -5187,7 +5189,7 @@ begin
                   jsonb_build_object('handover', n_hand, 'method_handover', n_mh, 'closing_cash', new_t -> 'closing_cash', 'method_closing', new_t -> 'method_closing'));
         end if;
       end if;
-      prev_old := old_t; prev_new := new_t;
+      prev_old := old_t; prev_new := new_t; prev_d := sr.date;
     end loop;
   end if;
   perform set_config('calma.currency_fix', '', true);
@@ -5831,7 +5833,7 @@ $$;
 revoke all on function transfer_booking_to_hotel(uuid, int, date, text, timestamptz) from public, anon;
 grant execute on function transfer_booking_to_hotel(uuid, int, date, text, timestamptz) to authenticated;
 
-create or replace function calma_schema_version() returns int language sql immutable as $$ select 70 $$;
+create or replace function calma_schema_version() returns int language sql immutable as $$ select 71 $$;
 revoke all on function calma_schema_version() from public, anon;
 grant execute on function calma_schema_version() to authenticated;
 -- PostgREST بيحمّل الدوال الجديدة في الـ cache؛ من غير ده ممكن تفضل "مش موجودة" لحد ما الخدمة تتعمل لها restart
