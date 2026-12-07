@@ -157,10 +157,10 @@ test.describe("تعبئة اليومية وأرصدتها وقفلها", () => {
     expect(rec.handover.EGP).toBe(1000);
 
     // الأرصدة المعروضة: الخزينة EGP = 1000 (المصاريف من عهدة المصاريف: 100 - 50 = 50) ، USD = 300
-    expect(digits(await egpCard.innerText())).toMatch(/رصيدالخزينة1000/);
+    expect(digits(await egpCard.innerText())).toMatch(/رصيدالخزينة(\(اتسلّمللإدارة\))?1000/);
     await expect(page.getByTestId("expense-closing-EGP")).toContainText("50");
     const usdCard = block(page, "دولار (USD)");
-    expect(digits(await usdCard.innerText())).toMatch(/رصيدالخزينة300/);
+    expect(digits(await usdCard.innerText())).toMatch(/رصيدالخزينة(\(اتسلّمللإدارة\))?300/);
 
     // ملاحظة + علامة متابعة
     await page.getByRole("checkbox").first().check();
