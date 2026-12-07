@@ -43,14 +43,25 @@ describe("computeShiftTotals", () => {
     expect(totals.closingCash.EGP).toBe(0); // مفيش نقدية فعلية دخلت الدرج
   });
 
-  it("subtracts expenses from the closing cash balance", () => {
+  it("subtracts expenses from the closing cash balance (شيفت قديم قبل عهدة المصاريف)", () => {
     const rooms = [{ number: 601 }];
-    const record = freshShiftRecord("2026-09-05", "morning", "Ahmed", "ahmed", rooms, { EGP: 1000, USD: 0 });
+    const record = { ...freshShiftRecord("2026-09-05", "morning", "Ahmed", "ahmed", rooms, { EGP: 1000, USD: 0 }), expenseFloat: false };
     record.rows[0] = { ...record.rows[0], expenseAmt: "300", expenseCurrency: "EGP" };
 
     const totals = computeShiftTotals(record);
     expect(totals.totalExpenses.EGP).toBe(300);
     expect(totals.closingCash.EGP).toBe(700);
+    expect(totals.expenseClosing).toBe(null);
+  });
+
+  it("عهدة المصاريف: الشيفت الجديد المصاريف من درج لوحده (منقولة + مستلمة - المصاريف) والخزينة مابتتخصمش", () => {
+    const record = freshShiftRecord("2026-09-05", "morning", "Ahmed", "ahmed", [{ number: 601 }], { EGP: 1000 }, {}, { EGP: 40 });
+    expect(record.expenseFloat).toBe(true);
+    record.expenseReceived = { EGP: 500, USD: 20 };
+    record.rows[0] = { ...record.rows[0], expenseAmt: "300", expenseCurrency: "EGP", collectionAmt: 200, collectionMethod: "كاش", collectionCurrency: "EGP" };
+    const totals = computeShiftTotals(record);
+    expect(totals.closingCash.EGP).toBe(1200);
+    expect(totals.expenseClosing).toEqual({ EGP: 240, USD: 20 });
   });
 
   it("groups expenses by category", () => {
@@ -379,7 +390,7 @@ describe("بنود مصاريف وإيرادات الفندق (hotelRows)", () =
   });
 
   it("المصاريف والإيرادات بتدخل في إجماليات اليومية ورصيد الخزينة والبنود", () => {
-    const rec = freshShiftRecord("2026-09-05", "morning", "Ahmed", "ahmed", [{ number: 601 }], { EGP: 1000 });
+    const rec = { ...freshShiftRecord("2026-09-05", "morning", "Ahmed", "ahmed", [{ number: 601 }], { EGP: 1000 }), expenseFloat: false };   // شيفت قديم
     rec.hotelRows = [
       { ...emptyLedgerRow("فندق"), expenseAmt: 200, expenseCategory: "كهرباء ومياه", expenseCurrency: "EGP", collectionAmt: 500, collectionMethod: "كاش", collectionCurrency: "EGP" },
       { ...emptyLedgerRow("فندق"), expenseAmt: 30, expenseCategory: "صيانة", expenseCurrency: "USD" },
@@ -486,11 +497,19 @@ describe("trackBalances - متابعة العهدة شيفت بشيفت", () => 
     expect(b["فيزا"]).toEqual({ opening: { EGP: 0 }, closing: { EGP: 1700 }, adjust: { EGP: 500 } });
   });
   it("الكاش: عهدة أول شيفت + التحصيل - المصاريف، وعهدة منقولة زي ما هي مافيهاش فرق", () => {
-    const morning = mk("morning", { handover: { EGP: 100 } });
+    const morning = mk("morning", { handover: { EGP: 100 }, expenseFloat: false });   // شيفت قديم: المصاريف من الخزينة
     morning.rows[0] = { ...morning.rows[0], collectionAmt: 300 };
     morning.hotelRows = [{ ...emptyLedgerRow("فندق"), expenseAmt: 50 }];
     const evening = mk("evening", { handover: { EGP: 350 } });
     expect(trackBalances([morning, evening])["كاش"]).toEqual({ opening: { EGP: 100 }, closing: { EGP: 350 }, adjust: { EGP: 0 } });
+  });
+  it("عهدة المصاريف: الخزينة مابتتخصمش، والعهدة بتتتابع لوحدها", () => {
+    const morning = mk("morning", { handover: { EGP: 100 }, expenseReceived: { EGP: 80 } });
+    morning.rows[0] = { ...morning.rows[0], collectionAmt: 300 };
+    morning.hotelRows = [{ ...emptyLedgerRow("فندق"), expenseAmt: 50 }];
+    const evening = mk("evening", { handover: { EGP: 400 }, expenseHandover: { EGP: 30 } });
+    const b = trackBalances([morning, evening]);
+    expect(b["كاش"]).toEqual({ opening: { EGP: 100 }, closing: { EGP: 400 }, adjust: { EGP: 0 } });
   });
   it("كل فندق بيتتابع لوحده وبعدين بيتجمعوا", () => {
     const a = mk("morning", { hotelId: 1, handover: { EGP: 100 } }), b = mk("morning", { hotelId: 2, handover: { EGP: 40 } });

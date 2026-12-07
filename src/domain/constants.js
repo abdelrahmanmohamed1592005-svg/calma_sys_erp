@@ -52,7 +52,9 @@ export const PERMISSIONS = {
 // جهات الحجز مثبّتة على الخمسة دول بس (مش نص حر تاني) - نفس فكرة تثبيت
 // العملات وطرق الدفع بالظبط. "بوكينج" يقصد بيه Booking.com و"تريب دوت كوم"
 // يقصد بيه Trip.com.
-export const BOOKING_SOURCES = ["مباشر", "سوشيال ميديا", "Booking.com", "Expedia", "Trip.com"];
+export const BOOKING_SOURCES = ["مباشر", "سوشيال ميديا", "Booking.com", "Expedia", "Trip.com", "أخرى"];
+/* جهة الحجز للعرض: "أخرى" بتتكتب بملحوظتها (مثلًا "أخرى - سمسار أحمد") */
+export const sourceLabel = (b) => (b?.source === "أخرى" && b?.sourceNote ? `أخرى - ${b.sourceNote}` : b?.source || "");
 /* قائمة اختيار جهة الحجز اللي تعرض القيمة المحفوظة فعليًا حتى لو كانت جهة
    قديمة (زي "Airbnb" أو "وسيط" من قبل التثبيت) مش موجودة في BOOKING_SOURCES
    الجديدة - من غيرها الـ <select> هيعرض فاضي لحجز قديم من غير ما يغيّر

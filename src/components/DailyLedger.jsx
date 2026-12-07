@@ -155,11 +155,44 @@ function HotelRowsTable({ record, locked, onUpdateRow, onAddRow, onRemoveRow }) 
   );
 }
 
-function ShiftSummaryFooter({ record, totals, locked, onChangeHandover, onAddCurrency, prevClosing, onChangeMethodHandover, onAddMethodTracking, prevMethodClosing }) {
+/* عهدة المصاريف (درج لوحده): اللي اتنقل من الشيفت اللي قبله + اللي الموظف استلمه - المصاريف = الباقي */
+function ExpenseFloatCard({ record, totals, locked, onChangeExpenseReceived }) {
+  const [addCur, setAddCur] = useState("");
+  const curs = currencyKeysOf(record.expenseHandover, record.expenseReceived, totals.totalExpenses, { EGP: 0 });
+  return (
+    <div data-testid="expense-float" style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--hair)" }}>
+      <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 4 }}>عهدة المصاريف (درج لوحده - المصاريف مابتتصرفش من الإيراد)</div>
+      <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>اكتب العهدة اللي استلمتها للمصاريف - أي مصروف أكبر من الباقي مش هيتسجّل.</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 14 }}>
+        {[...curs, ...(addCur && !curs.includes(addCur) ? [addCur] : [])].map((cur) => (
+          <div key={cur} style={{ border: "1px solid var(--hair)", borderRadius: 10, padding: 10 }}>
+            <div style={{ fontWeight: 800, marginBottom: 8 }}>عهدة مصاريف - {CURRENCY_LABEL[cur] || cur} ({cur})</div>
+            <dl className="cx-sum" data-testid={"expense-summary-" + cur} style={{ margin: 0 }}>
+              <div><dt>من الشيفت اللي قبله</dt><dd>{money(record.expenseHandover, cur)}</dd></div>
+              <div><dt>استلمت عهدة مصاريف</dt><dd style={{ minWidth: 100 }}><NumField data-testid={"expense-received-" + cur} disabled={locked} value={record.expenseReceived?.[cur] ?? 0} onChange={(v) => onChangeExpenseReceived(cur, v)} /></dd></div>
+              <div><dt>المصاريف</dt><dd>{money(totals.totalExpenses, cur)}</dd></div>
+              <div className="sep"><dt style={{ color: "var(--ink)", fontWeight: 700 }}>الباقي في عهدة المصاريف</dt><dd data-testid={"expense-closing-" + cur} style={{ color: (totals.expenseClosing?.[cur] || 0) < 0 ? "var(--rust)" : "var(--teal)", fontSize: 16 }}>{money(totals.expenseClosing, cur)}</dd></div>
+            </dl>
+          </div>
+        ))}
+      </div>
+      {!locked && (
+        <div style={{ marginTop: 10, display: "flex", gap: 6, alignItems: "center" }}>
+          <select className="cx-select" aria-label="عملة عهدة المصاريف" style={{ maxWidth: 180, fontSize: 13 }} value={addCur} onChange={(e) => setAddCur(e.target.value)}>
+            <option value="">عهدة مصاريف بعملة تانية...</option>
+            {COMMON_CURRENCIES.filter((c) => !curs.includes(c)).map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ShiftSummaryFooter({ record, totals, locked, onChangeHandover, onAddCurrency, prevClosing, onChangeMethodHandover, onAddMethodTracking, prevMethodClosing, onChangeExpenseReceived }) {
   const [newCur, setNewCur] = useState("");
   const [newMethod, setNewMethod] = useState("فيزا");
   const [newMethodCur, setNewMethodCur] = useState("EGP");
-  const activeCurrencies = currencyKeysOf(record.handover, totals.totalCollections, totals.totalExpenses, totals.closingCash);
+  const activeCurrencies = currencyKeysOf(record.handover, totals.totalCollections, ...(record.expenseFloat ? [] : [totals.totalExpenses]), totals.closingCash);
   // وسائل الدفع (غير الكاش) اللي ليها عهدة متابَعة أو تحصيل في الشيفت ده -
   // بنضم القائمة الحالية لأي اسم وسيلة قديم فعليًا متسجل في بيانات الشيفت
   // ده (مثلاً "انستاباي" قبل الدمج) عشان بياناته القديمة ماتختفيش من العرض.
@@ -167,7 +200,7 @@ function ShiftSummaryFooter({ record, totals, locked, onChangeHandover, onAddCur
   const activeMethods = candidateMethods.filter((m) => m !== "كاش" && (currencyKeysOf(record.methodHandover?.[m]).length > 0 || currencyKeysOf(totals.byMethodCurrency?.[m]).length > 0));
   return (
     <div className="cx-card" style={{ marginTop: 14, padding: 14 }}>
-      <SectionHead icon={Landmark} tone="green" title="الخزينة والعهدة" hint="العهدة + التحصيل - المصاريف لكل عملة" />
+      <SectionHead icon={Landmark} tone="green" title="الخزينة والعهدة" hint={record.expenseFloat ? "العهدة + التحصيل الكاش لكل عملة (المصاريف من عهدة المصاريف تحت)" : "العهدة + التحصيل - المصاريف لكل عملة"} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 14 }}>
         {activeCurrencies.map((cur) => (
           <div key={cur} style={{ border: "1px solid var(--hair)", borderRadius: 10, padding: 10 }}>
@@ -185,7 +218,7 @@ function ShiftSummaryFooter({ record, totals, locked, onChangeHandover, onAddCur
               <div className="sep"><dt>إجمالي التحصيل (كل الوسائل)</dt><dd>{money(totals.totalCollections, cur)}</dd></div>
               <div><dt>منه كاش غرف في درج الخزينة</dt><dd>{money(totals.cashCollections, cur)}</dd></div>
               {(totals.cafeteriaCash?.[cur] || 0) !== 0 && <div><dt>كاش الكافيتيريا (درجها لوحده)</dt><dd data-testid={"sum-cafe-cash-" + cur}>{money(totals.cafeteriaCash, cur)}</dd></div>}
-              <div><dt>إجمالي المصاريف</dt><dd>{money(totals.totalExpenses, cur)}</dd></div>
+              {!record.expenseFloat && <div><dt>إجمالي المصاريف</dt><dd>{money(totals.totalExpenses, cur)}</dd></div>}
               <div className="sep"><dt style={{ color: "var(--ink)", fontWeight: 700 }}>رصيد الخزينة</dt><dd style={{ color: "var(--teal)", fontSize: 16 }}>{money(totals.closingCash, cur)}</dd></div>
             </dl>
           </div>
@@ -242,6 +275,7 @@ function ShiftSummaryFooter({ record, totals, locked, onChangeHandover, onAddCur
           )}
         </div>
       )}
+      {record.expenseFloat && <ExpenseFloatCard record={record} totals={totals} locked={locked} onChangeExpenseReceived={onChangeExpenseReceived || (() => {})} />}
     </div>
   );
 }
@@ -370,7 +404,7 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
         let rec = cur.data;
         if (!rec && asHelper) { showToast("صاحب الشيفت لسه ما بدأش اليومية - استنّاه يفتحها"); setLoading(false); return; }
         if (!rec) {
-          const fresh = freshShiftRecord(day, sk, profile.name, profile.username, rooms, prev.data?.cash || undefined, prev.data?.method || undefined);
+          const fresh = freshShiftRecord(day, sk, profile.name, profile.username, rooms, prev.data?.cash || undefined, prev.data?.method || undefined, prev.data?.expense || undefined);
           const created = await createShiftRecord(fresh);
           if (created.data) rec = created.data;
           else {
@@ -442,7 +476,7 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
       const r = await getShiftRecordStrict(cursor.date, cursor.shiftKey);
       if (r.error) return { error: r.error };
       if (!r.data) continue;
-      return r.data.closed ? { data: { cash: r.data.closingCash, method: r.data.methodClosing } } : { data: null };
+      return r.data.closed ? { data: { cash: r.data.closingCash, method: r.data.methodClosing, expense: r.data.expenseFloat ? (r.data.expenseClosing || computeShiftTotals(r.data).expenseClosing) : null } } : { data: null };
     }
     return { data: null };
   }
@@ -513,6 +547,12 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
     setRecord(res.data);
   }
   function persist(next, { silent, immediate } = {}) {
+    // عهدة المصاريف: مصروف أكبر من رصيد العهدة مرفوض (قرار المالك) - التعديل اللي مابيزوّدش العجز مسموح
+    if (next.expenseFloat) {
+      const nb = computeShiftTotals(next).expenseClosing || {}, ob = computeShiftTotals(record).expenseClosing || {};
+      const bad = Object.keys(nb).find((c) => nb[c] < -0.005 && nb[c] < (ob[c] ?? 0) - 0.005);
+      if (bad) { showToast(`⚠ عهدة المصاريف بالـ ${bad} مش مكفّية (الرصيد هيبقى ${fmt(nb[bad])}) - سجّل العهدة اللي استلمتها الأول من "عهدة المصاريف" تحت`); return false; }
+    }
     if (!pendingRef.current) { baseUpdatedAtRef.current = record.updatedAt; baseRecordRef.current = record; }
     pendingRef.current = next;
     window.__calmaPendingWrites = true; // main.jsx بيستنى قبل ما يطبّق تحديث نسخة جديدة وفيه كتابة لسه ما اتبعتتش
@@ -571,6 +611,7 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
   function removeHotelRow(idx) { persist({ ...record, hotelRows: hotelRowsOf(record).filter((_, i) => i !== idx) }, { silent: true, immediate: true }); }
   function updateCafeteria(patch) { persist({ ...record, cafeteria: { ...record.cafeteria, ...patch } }, { silent: true }); }
   function updateHandover(cur, val) { persist({ ...record, handover: { ...record.handover, [cur]: Number(val) || 0 } }, { silent: true }); }
+  function updateExpenseReceived(cur, val) { persist({ ...record, expenseReceived: { ...(record.expenseReceived || {}), [cur]: Number(val) || 0 } }, { silent: true }); }
   function addCurrency(cur) { if (!cur || record.handover?.[cur] != null) return; persist({ ...record, handover: { ...record.handover, [cur]: 0 } }, { silent: true, immediate: true }); }
   function updateMethodHandover(method, cur, val) { persist({ ...record, methodHandover: { ...record.methodHandover, [method]: { ...(record.methodHandover?.[method] || {}), [cur]: Number(val) || 0 } } }, { silent: true }); }
   function addMethodTracking(method, cur) {
@@ -743,7 +784,7 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
               </div>
               <textarea className="cx-textarea" rows={2} placeholder="ملاحظات الشيفت" disabled={locked} value={record.shiftNotes} onChange={(e) => persist({ ...record, shiftNotes: e.target.value }, { silent: true })} />
             </div>
-            <div id="led-cash" className="cx-anchor"><ShiftSummaryFooter record={record} totals={totals} locked={locked} onChangeHandover={updateHandover} onAddCurrency={addCurrency} prevClosing={prevClosing} onChangeMethodHandover={updateMethodHandover} onAddMethodTracking={addMethodTracking} prevMethodClosing={prevMethodClosing} /></div>
+            <div id="led-cash" className="cx-anchor"><ShiftSummaryFooter record={record} totals={totals} locked={locked} onChangeHandover={updateHandover} onChangeExpenseReceived={updateExpenseReceived} onAddCurrency={addCurrency} prevClosing={prevClosing} onChangeMethodHandover={updateMethodHandover} onAddMethodTracking={addMethodTracking} prevMethodClosing={prevMethodClosing} /></div>
             <div className="cx-no-print" style={{ marginTop: 14, display: "flex", gap: 8, flexWrap: "wrap" }}>
               {!record.closed && perms.closeShift && <span className="cx-hint">راجع الخزينة فوق، وبعدين اضغط "إقفال الشيفت" من الشريط اللي فوق.</span>}
               {record.closed && <span style={{ fontSize: 13, color: "var(--muted)" }}>أُقفل بواسطة {record.closedBy} في {new Date(record.closedAt).toLocaleString("ar-EG-u-nu-latn")} — لو محتاج تصحّح حاجة كلّم مدير الحجوزات أو المدير العام يفتحوه تاني</span>}

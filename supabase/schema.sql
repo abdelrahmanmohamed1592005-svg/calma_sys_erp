@@ -1200,7 +1200,7 @@ end $$;
 -- --------------------------------------------------------------------------
 alter table bookings drop constraint if exists bookings_source_chk;
 do $$ begin
-  alter table bookings add constraint bookings_source_chk check (source in ('مباشر','سوشيال ميديا','Booking.com','Expedia','Trip.com'));
+  alter table bookings add constraint bookings_source_chk check (source in ('مباشر','سوشيال ميديا','Booking.com','Expedia','Trip.com','أخرى'));
 exception
   when duplicate_object then null;
   when others then raise notice 'تعذر تثبيت قيد جهة الحجز - فيه حجوزات قديمة بجهة مش من الخمسة المعتمدة. راجعيها يدويًا ثم نفذي هذا الجزء تاني بمفرده.';
@@ -4995,6 +4995,8 @@ begin
   if new.helpers is distinct from old.helpers and coalesce(current_setting('calma.helpers_rpc', true), '') <> '1' then
     raise exception 'الزملاء على الشيفت بيتحدّدوا من زرار "زميل معايا" بس';
   end if;
+  -- نقل نزيل لفندق تاني (transfer_booking_to_hotel): الفلوس بتدخل يومية الشيفت المفتوح في الفندق التاني (صف "تحويل من فندق")
+  if not member and coalesce(current_setting('calma.transfer_rpc', true), '') = '1' and not old.closed and not new.closed then return new; end if;
   if not member then
     if old.closed or not new.closed then
       raise exception 'مينفعش تعدّل يومية شيفت موظف تاني - تقدر تقفل الشيفت اللي قبلك بس لما تبدأ شيفتك';
@@ -5158,14 +5160,14 @@ begin
         new_caf := new_caf || jsonb_build_array(el);
       end loop;
       if not hit then new_rows := sr.rows; new_caf := sr.cafeteria_rows; end if;
-      old_t := calma_shift_totals(sr.rows, sr.cafeteria, sr.cafeteria_rows, sr.hotel_rows, sr.handover, sr.method_handover);
+      old_t := calma_record_totals(sr.rows, sr.cafeteria, sr.cafeteria_rows, sr.hotel_rows, sr.handover, sr.method_handover, sr.expense_float, sr.expense_handover, sr.expense_received);
       take_c := prev_old is not null and not calma_money_same(prev_old -> 'closing_cash', prev_new -> 'closing_cash')
                 and calma_money_same(case when jsonb_typeof(sr.handover) = 'object' then sr.handover else jsonb_build_object('EGP', calma_num(sr.handover #>> '{}')) end, prev_old -> 'closing_cash');
       take_m := prev_old is not null and not calma_methods_same(prev_old -> 'method_closing', prev_new -> 'method_closing')
                 and calma_methods_same(sr.method_handover, prev_old -> 'method_closing');
       n_hand := case when take_c then prev_new -> 'closing_cash' else sr.handover end;
       n_mh := case when take_m then prev_new -> 'method_closing' else sr.method_handover end;
-      new_t := calma_shift_totals(new_rows, sr.cafeteria, new_caf, sr.hotel_rows, n_hand, n_mh);
+      new_t := calma_record_totals(new_rows, sr.cafeteria, new_caf, sr.hotel_rows, n_hand, n_mh, sr.expense_float, sr.expense_handover, sr.expense_received);
       if hit or take_c or take_m then
         update shift_records set rows = new_rows, cafeteria_rows = coalesce(new_caf, '[]'::jsonb), handover = n_hand, method_handover = n_mh,
           total_expenses = case when closed then new_t -> 'total_expenses' else total_expenses end,
@@ -5174,7 +5176,8 @@ begin
           by_method_currency = case when closed then new_t -> 'by_method_currency' else by_method_currency end,
           by_category = case when closed then new_t -> 'by_category' else by_category end,
           closing_cash = case when closed then new_t -> 'closing_cash' else closing_cash end,
-          method_closing = case when closed then new_t -> 'method_closing' else method_closing end
+          method_closing = case when closed then new_t -> 'method_closing' else method_closing end,
+          expense_closing = case when closed then new_t -> 'expense_closing' else expense_closing end
         where hotel_id = sr.hotel_id and date = sr.date and shift_key = sr.shift_key;
         if sr.closed or take_c or take_m then
           fixed := fixed + 1;
@@ -5406,10 +5409,10 @@ begin
   for sr in select * from shift_records where closed = false and now() >= calma_shift_end(date, shift_key) + interval '24 hours'
     order by date, calma_shift_ord(shift_key) for update skip locked
   loop
-    t := calma_shift_totals(sr.rows, sr.cafeteria, sr.cafeteria_rows, sr.hotel_rows, sr.handover, sr.method_handover);
+    t := calma_record_totals(sr.rows, sr.cafeteria, sr.cafeteria_rows, sr.hotel_rows, sr.handover, sr.method_handover, sr.expense_float, sr.expense_handover, sr.expense_received);
     update shift_records set closed = true, closed_by = 'إقفال تلقائي', closed_at = now(),
       total_expenses = t -> 'total_expenses', total_collections = t -> 'total_collections', cash_collections = t -> 'cash_collections',
-      by_method_currency = t -> 'by_method_currency', by_category = t -> 'by_category', closing_cash = t -> 'closing_cash', method_closing = t -> 'method_closing'
+      by_method_currency = t -> 'by_method_currency', by_category = t -> 'by_category', closing_cash = t -> 'closing_cash', method_closing = t -> 'method_closing', expense_closing = t -> 'expense_closing'
     where hotel_id = sr.hotel_id and date = sr.date and shift_key = sr.shift_key;
     insert into activity_log(action, hotel_id) values ('إقفال تلقائي لشيفت ' || case sr.shift_key when 'morning' then 'الصباحي' when 'evening' then 'المسائي' else 'الليلي' end
       || ' يوم ' || sr.date || ' (' || coalesce(sr.staff_name, '') || ') - فضل مفتوح أكتر من ٢٤ ساعة بعد معاده', sr.hotel_id);
@@ -5499,7 +5502,8 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   sr shift_records; b bookings%rowtype; d record; main boolean; v_extras jsonb; v_oc jsonb; c jsonb; cp numeric; n_rows jsonb; n_caf jsonb;
   f text; allowed text[] := array['rows', 'hotel_rows', 'cafeteria', 'cafeteria_rows', 'booking_collections', 'handover', 'method_handover', 'shift_notes', 'flagged',
-    'total_expenses', 'total_collections', 'closing_cash', 'cash_collections', 'by_method_currency', 'by_category', 'method_closing'];
+    'total_expenses', 'total_collections', 'closing_cash', 'cash_collections', 'by_method_currency', 'by_category', 'method_closing',
+    'expense_handover', 'expense_received', 'expense_closing'];
   patch jsonb := '{}'::jsonb; label text;
 begin
   if not calma_can_correct_record(p_hotel, p_date, p_key) then
@@ -5582,7 +5586,10 @@ begin
     cash_collections = case when patch ? 'cash_collections' then nullif(patch -> 'cash_collections', 'null'::jsonb) else cash_collections end,
     by_method_currency = case when patch ? 'by_method_currency' then nullif(patch -> 'by_method_currency', 'null'::jsonb) else by_method_currency end,
     by_category = case when patch ? 'by_category' then nullif(patch -> 'by_category', 'null'::jsonb) else by_category end,
-    method_closing = case when patch ? 'method_closing' then nullif(patch -> 'method_closing', 'null'::jsonb) else method_closing end
+    method_closing = case when patch ? 'method_closing' then nullif(patch -> 'method_closing', 'null'::jsonb) else method_closing end,
+    expense_handover = case when patch ? 'expense_handover' then coalesce(nullif(patch -> 'expense_handover', 'null'::jsonb), '{}'::jsonb) else expense_handover end,
+    expense_received = case when patch ? 'expense_received' then coalesce(nullif(patch -> 'expense_received', 'null'::jsonb), '{}'::jsonb) else expense_received end,
+    expense_closing = case when patch ? 'expense_closing' then nullif(patch -> 'expense_closing', 'null'::jsonb) else expense_closing end
   where hotel_id = p_hotel and date = p_date and shift_key = p_key;
 
   perform set_config('calma.correction_ok', '', true);
@@ -5619,10 +5626,10 @@ begin
     select * into sr from shift_records where hotel_id = p_hotel and date = d and shift_key = k for update;
     if not found then continue; end if;
     if sr.closed then return jsonb_build_object('closed', false, 'date', sr.date, 'shiftKey', sr.shift_key); end if;
-    t := calma_shift_totals(sr.rows, sr.cafeteria, sr.cafeteria_rows, sr.hotel_rows, sr.handover, sr.method_handover);
+    t := calma_record_totals(sr.rows, sr.cafeteria, sr.cafeteria_rows, sr.hotel_rows, sr.handover, sr.method_handover, sr.expense_float, sr.expense_handover, sr.expense_received);
     update shift_records set closed = true, closed_by = coalesce(sr.staff_name, '') || ' (إقفال تلقائي - ' || me || ' بدأ الشيفت اللي بعده)', closed_at = now(),
       total_expenses = t -> 'total_expenses', total_collections = t -> 'total_collections', cash_collections = t -> 'cash_collections',
-      by_method_currency = t -> 'by_method_currency', by_category = t -> 'by_category', closing_cash = t -> 'closing_cash', method_closing = t -> 'method_closing'
+      by_method_currency = t -> 'by_method_currency', by_category = t -> 'by_category', closing_cash = t -> 'closing_cash', method_closing = t -> 'method_closing', expense_closing = t -> 'expense_closing'
     where hotel_id = sr.hotel_id and date = sr.date and shift_key = sr.shift_key;
     insert into activity_log(action, hotel_id) values ('إقفال تلقائي لشيفت ' || case sr.shift_key when 'morning' then 'الصباحي' when 'evening' then 'المسائي' else 'الليلي' end
       || ' يوم ' || sr.date || ' (' || coalesce(sr.staff_name, '') || ') لأن ' || me || ' بدأ الشيفت اللي بعده', p_hotel);
@@ -5634,7 +5641,197 @@ $$;
 revoke all on function close_previous_shift_for_claim(integer, date, text) from public, anon;
 grant execute on function close_previous_shift_for_claim(integer, date, text) to authenticated;
 
-create or replace function calma_schema_version() returns int language sql immutable as $$ select 67 $$;
+-- --------------------------------------------------------------------------
+-- 65) جهة حجز "أخرى" + ملحوظة بتوضّحها (مثلًا "سمسار - أحمد" أو "تبع فلان")
+-- --------------------------------------------------------------------------
+alter table bookings add column if not exists source_note text not null default '';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'bookings_source_note_len') then
+    alter table bookings add constraint bookings_source_note_len check (char_length(source_note) <= 120) not valid;
+  end if;
+end $$;
+
+-- --------------------------------------------------------------------------
+-- 66) عهدة المصاريف (قرار المالك): المصاريف مابتتصرفش من إيراد الفندق - كل شيفت ليه درج مصاريف لوحده:
+--     اللي اتنقل من الشيفت اللي قبله (expense_handover) + اللي الموظف استلمه (expense_received) - المصاريف.
+--     الخزينة (الإيراد) = العهدة + التحصيل الكاش بس. الشيفتات القديمة (expense_float = false) بحسابها القديم.
+--     مصروف أكبر من رصيد عهدة المصاريف مرفوض.
+-- --------------------------------------------------------------------------
+alter table shift_records add column if not exists expense_float boolean not null default false;
+alter table shift_records add column if not exists expense_handover jsonb not null default '{}'::jsonb;
+alter table shift_records add column if not exists expense_received jsonb not null default '{}'::jsonb;
+alter table shift_records add column if not exists expense_closing jsonb;
+
+-- أرقام يومية (نفس computeShiftTotals في الشاشة): القديمة زي calma_shift_totals، ونظام عهدة المصاريف بيفصل الدرجين
+create or replace function calma_record_totals(p_rows jsonb, p_cafeteria jsonb, p_caf_rows jsonb, p_hotel_rows jsonb, p_handover jsonb, p_method_handover jsonb,
+  p_float boolean, p_exp_handover jsonb, p_exp_received jsonb)
+returns jsonb language plpgsql immutable as $$
+declare t jsonb; hand jsonb; cc jsonb; te jsonb; exh jsonb; exr jsonb; cl jsonb := '{}'; ec jsonb := '{}'; k text;
+begin
+  t := calma_shift_totals(p_rows, p_cafeteria, p_caf_rows, p_hotel_rows, p_handover, p_method_handover);
+  if not coalesce(p_float, false) then return t || jsonb_build_object('expense_closing', null); end if;
+  hand := case when jsonb_typeof(p_handover) = 'object' then p_handover else jsonb_build_object('EGP', calma_num(p_handover #>> '{}')) end;
+  cc := coalesce(t -> 'cash_collections', '{}'::jsonb); te := coalesce(t -> 'total_expenses', '{}'::jsonb);
+  exh := case when jsonb_typeof(p_exp_handover) = 'object' then p_exp_handover else '{}'::jsonb end;
+  exr := case when jsonb_typeof(p_exp_received) = 'object' then p_exp_received else '{}'::jsonb end;
+  for k in select jsonb_object_keys(hand) union select jsonb_object_keys(cc) loop
+    if k = '' then continue; end if;
+    cl := cl || jsonb_build_object(k, calma_num(hand ->> k) + calma_num(cc ->> k));
+  end loop;
+  for k in select jsonb_object_keys(exh) union select jsonb_object_keys(exr) union select jsonb_object_keys(te) loop
+    if k = '' then continue; end if;
+    ec := ec || jsonb_build_object(k, calma_num(exh ->> k) + calma_num(exr ->> k) - calma_num(te ->> k));
+  end loop;
+  return t || jsonb_build_object('closing_cash', calma_money_round(cl), 'expense_closing', calma_money_round(ec));
+end;
+$$;
+revoke all on function calma_record_totals(jsonb, jsonb, jsonb, jsonb, jsonb, jsonb, boolean, jsonb, jsonb) from public, anon;
+
+-- مصروف أكبر من رصيد عهدة المصاريف مرفوض (التعديل اللي مابيزوّدش العجز مسموح)
+create or replace function shift_records_expense_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare nt jsonb; ot jsonb; k text; nv numeric; ov numeric;
+begin
+  if not coalesce(new.expense_float, false) or auth.uid() is null then return new; end if;
+  nt := calma_record_totals(new.rows, new.cafeteria, new.cafeteria_rows, new.hotel_rows, new.handover, new.method_handover, true, new.expense_handover, new.expense_received) -> 'expense_closing';
+  if TG_OP = 'UPDATE' and coalesce(old.expense_float, false) then
+    ot := calma_record_totals(old.rows, old.cafeteria, old.cafeteria_rows, old.hotel_rows, old.handover, old.method_handover, true, old.expense_handover, old.expense_received) -> 'expense_closing';
+  end if;
+  for k in select jsonb_object_keys(coalesce(nt, '{}'::jsonb)) loop
+    nv := calma_num(nt ->> k); ov := calma_num(ot ->> k);
+    if nv < -0.005 and (ot is null or nv < ov - 0.005) then
+      raise exception 'عهدة المصاريف بالـ % مش مكفّية (الرصيد هيبقى %) - سجّل العهدة اللي استلمتها الأول', k, trim_scale(nv);
+    end if;
+  end loop;
+  return new;
+end;
+$$;
+drop trigger if exists shift_records_expense_guard on shift_records;
+create trigger shift_records_expense_guard before insert or update on shift_records
+  for each row execute function shift_records_expense_guard();
+
+-- --------------------------------------------------------------------------
+-- 67) نقل النزيل لفندق تاني من فنادقنا في نص الإقامة (قرار المالك): الحجز بيتقسم لحجزين -
+--     (1) في الفندق الأولاني لحد يوم النقل (بالخدمات اللي اتعملت فيه)، (2) في الفندق التاني من يوم النقل لآخر الإقامة
+--     بنفس النزيل والسعر والعملة وأسعار الصرف، والأكواد فاضية (الموظف بيملاها). الفلوس المدفوعة زيادة عن حساب الجزء الأول
+--     بتتنقل: صف "تحويل لفندق ..." بالسالب في يومية الشيفت المفتوح في الفندق الأولاني، و"تحويل من فندق ..." في الفندق التاني.
+-- --------------------------------------------------------------------------
+alter table bookings add column if not exists transferred_from uuid references bookings(id) on delete set null;
+alter table bookings add column if not exists transferred_to uuid references bookings(id) on delete set null;
+
+create or replace function bookings_transfer_link_guard()
+returns trigger language plpgsql as $$
+begin
+  if auth.uid() is null or coalesce(current_setting('calma.transfer_rpc', true), '') = '1' then return new; end if;
+  if TG_OP = 'INSERT' then new.transferred_from := null; new.transferred_to := null;
+  else new.transferred_from := old.transferred_from; new.transferred_to := old.transferred_to; end if;
+  return new;
+end;
+$$;
+drop trigger if exists bookings_transfer_link_guard on bookings;
+create trigger bookings_transfer_link_guard before insert or update on bookings
+  for each row execute function bookings_transfer_link_guard();
+
+create or replace function transfer_booking_to_hotel(p_booking uuid, p_room int, p_date date, p_method text default 'كاش', p_expected timestamptz default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  b bookings%rowtype; nb_id uuid; h2 int; h1_name text; h2_name text; clash bookings%rowtype; today date := hotel_today();
+  n_all int; n1 int; total1 numeric; total2 numeric; b1 bookings%rowtype; hotel1_total numeric; prior numeric; moved numeric := 0;
+  sr1 shift_records; sr2 shift_records; uname text; ins_status text; v_det jsonb; lbl1 text; lbl2 text;
+begin
+  if not (is_staff() or is_reservations_manager() or is_dev()) then raise exception 'نقل النزيل لفندق تاني من صلاحية موظف الشيفت ومدير الحجوزات بس'; end if;
+  if not calma_valid_method(p_method) then raise exception 'وسيلة الدفع غير صالحة'; end if;
+  select * into b from bookings where id = p_booking for update;
+  if not found then raise exception 'الحجز مش موجود'; end if;
+  if p_expected is not null and b.updated_at is distinct from p_expected then raise exception 'الحجز اتغيّر من حد تاني - حدّث الصفحة وجرّب تاني'; end if;
+  if b.status = 'ملغي' then raise exception 'الحجز ملغي'; end if;
+  if b.status = 'تم تسجيل الخروج' then raise exception 'النزيل عمل خروج - مفيش نقل'; end if;
+  if b.transferred_to is not null then raise exception 'الحجز ده اتنقل لفندق تاني قبل كده'; end if;
+  if coalesce(b.left_early, false) or coalesce(b.duplicate_placement, false) then raise exception 'الحجز ده متعلّم خروج مبكر/تسكين مكرر - مفيش نقل'; end if;
+  if p_date is null or p_date <= b.checkin or p_date >= b.checkout then
+    raise exception 'يوم النقل لازم يكون بعد يوم الدخول (%) وقبل يوم الخروج (%) - لو النزيل لسه ماوصلش عدّل الحجز أو ألغيه واحجز في الفندق التاني', b.checkin, b.checkout;
+  end if;
+  select hotel_id into h2 from rooms where number = p_room;
+  if h2 is null then raise exception 'الغرفة دي مش موجودة'; end if;
+  if h2 = b.hotel_id then raise exception 'الغرفة دي في نفس الفندق - استخدم "نقل النزيل" العادي'; end if;
+  if not exists (select 1 from hotels where id = h2 and active) then raise exception 'الفندق ده موقوف'; end if;
+  select name into h1_name from hotels where id = b.hotel_id;
+  select name into h2_name from hotels where id = h2;
+  select * into clash from bookings x where x.room = p_room and x.status <> 'ملغي'
+    and x.occ_range && daterange(p_date, b.checkout, '[)') order by x.checkin limit 1;
+  if found then raise exception 'الغرفة % مش فاضية في نفس التواريخ - فيها % (% → %)', p_room, clash.guest_name, clash.checkin, clash.checkout; end if;
+
+  -- تقسيم إجمالي الغرفة على الليالي (الخدمات والدخول المبكر بيفضلوا على الجزء الأولاني)
+  n_all := b.checkout - b.checkin; n1 := p_date - b.checkin;
+  total1 := round(coalesce(b.total_room, 0) * n1 / n_all, 2);
+  total2 := coalesce(b.total_room, 0) - total1;
+  b1 := b; b1.checkout := p_date; b1.total_room := total1;
+  hotel1_total := booking_hotel_total(b1);
+  -- اللي بيتنقل: المدفوع زيادة عن حساب الجزء الأولاني (من غير "مدفوع قبل السيستم" لأنه مش في أي يومية)
+  prior := calma_num(b.payment_details ->> 'priorPaid');
+  moved := round(greatest(0, least(coalesce(b.amount_paid, 0) - hotel1_total, coalesce(b.amount_paid, 0) - prior)), 2);
+  if coalesce((b.payment_details ->> 'onlinePaid')::boolean, false) then moved := 0; end if;   -- مدفوع أونلاين: بيغطّي الجزأين
+
+  if moved > 0 then
+    if is_staff() and not is_dev() then
+      sr1 := calma_my_open_shift();
+      if sr1.hotel_id is distinct from b.hotel_id then raise exception 'الحجز ده تابع لفندق تاني غير فندق شيفتك'; end if;
+    else
+      select * into sr1 from shift_records where hotel_id = b.hotel_id and closed = false and date >= today - 1
+        order by date desc, calma_shift_ord(shift_key) desc limit 1 for update;
+      if not found then raise exception 'مفيش شيفت مفتوح في % - الفلوس اللي بتتنقل لازم تتسجّل في يومية شيفت مفتوح', h1_name; end if;
+    end if;
+    select * into sr2 from shift_records where hotel_id = h2 and closed = false and date >= today - 1
+      order by date desc, calma_shift_ord(shift_key) desc limit 1 for update;
+    if not found then raise exception 'مفيش شيفت مفتوح في % دلوقتي - الفلوس (% %) لازم تدخل يومية شيفت مفتوح هناك. خلّي موظف هناك يبدأ شيفته الأول', h2_name, trim_scale(moved), b.currency; end if;
+  end if;
+
+  perform set_config('calma.transfer_rpc', '1', true);
+  perform set_config('calma.move_rpc', '1', true);
+  perform set_config('calma.pay_rpc', '1', true);
+  perform set_config('calma.correct_rpc', '1', true);
+  ins_status := case when b.status = 'تم تسجيل الدخول' and p_date <= today then 'تم تسجيل الدخول' else 'مؤكد' end;
+  v_det := case when coalesce((b.payment_details ->> 'onlinePaid')::boolean, false) then b.payment_details - 'priorPaid' else '{"senderName":"","senderNumber":"","ref":""}'::jsonb end;
+  insert into bookings(room, guest_name, phone, pax, checkin, checkout, price_night, currency, total_room, payment_method, payment_details,
+                       amount_paid, source, source_note, status, notes, fx_rates, transferred_from, approval_status)
+  values (p_room, b.guest_name, b.phone, b.pax, p_date, b.checkout, b.price_night, b.currency, total2, b.payment_method, v_det,
+          moved, b.source, coalesce(b.source_note, ''), ins_status,
+          left(btrim('محوّل من ' || h1_name || coalesce(' (حجز ' || nullif(b.code, '') || ')', '') || E'\n' || coalesce(b.notes, '')), 2000),
+          coalesce(b.fx_rates, '{}'::jsonb), b.id, b.approval_status)
+  returning id into nb_id;
+  update bookings set checkout = p_date, total_room = total1, amount_paid = coalesce(amount_paid, 0) - moved, transferred_to = nb_id,
+    status = case when status = 'تم تسجيل الدخول' and p_date <= today then 'تم تسجيل الخروج' else status end,
+    notes = left(btrim(coalesce(notes, '') || E'\n' || 'اتنقل لـ ' || h2_name || ' (غرفة ' || p_room || ') من ' || p_date), 2000)
+    where id = b.id;
+
+  if moved > 0 then
+    lbl1 := 'تحويل إلى ' || case when h2_name like 'فندق%' then h2_name else 'فندق ' || h2_name end || coalesce(' - ' || nullif(b.guest_name, ''), '') || ' (-' || trim_scale(moved) || ' ' || b.currency || ')';
+    lbl2 := 'تحويل من ' || case when h1_name like 'فندق%' then h1_name else 'فندق ' || h1_name end || coalesce(' - ' || nullif(b.guest_name, ''), '') || ' (+' || trim_scale(moved) || ' ' || b.currency || ')';
+    update shift_records set
+      rows = coalesce(rows, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('room', b.room, 'bookingId', b.id, 'expenseDesc', '', 'expenseAmt', '', 'expenseCategory', 'أخرى', 'expenseCurrency', 'EGP',
+        'collectionDesc', lbl1, 'collectionAmt', -moved, 'collectionMethod', p_method, 'collectionCurrency', b.currency, 'paymentDetails', '{"senderName":"","senderNumber":"","ref":""}'::jsonb, 'notes', '', 'hotelTransfer', true)),
+      booking_collections = coalesce(booking_collections, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('id', gen_random_uuid()::text, 'bookingId', b.id))
+      where hotel_id = sr1.hotel_id and date = sr1.date and shift_key = sr1.shift_key;
+    update shift_records set
+      rows = coalesce(rows, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('room', p_room, 'bookingId', nb_id, 'expenseDesc', '', 'expenseAmt', '', 'expenseCategory', 'أخرى', 'expenseCurrency', 'EGP',
+        'collectionDesc', lbl2, 'collectionAmt', moved, 'collectionMethod', p_method, 'collectionCurrency', b.currency, 'paymentDetails', '{"senderName":"","senderNumber":"","ref":""}'::jsonb, 'notes', '', 'hotelTransfer', true)),
+      booking_collections = coalesce(booking_collections, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('id', gen_random_uuid()::text, 'bookingId', nb_id))
+      where hotel_id = sr2.hotel_id and date = sr2.date and shift_key = sr2.shift_key;
+  end if;
+  perform set_config('calma.transfer_rpc', '', true);
+  perform set_config('calma.move_rpc', '', true);
+  perform set_config('calma.pay_rpc', '', true);
+  perform set_config('calma.correct_rpc', '', true);
+  select username into uname from profiles where id = auth.uid();
+  return jsonb_build_object('newBookingId', nb_id, 'moved', moved, 'currency', b.currency, 'fromHotel', h1_name, 'toHotel', h2_name, 'room', p_room,
+    'fromShift', case when moved > 0 then jsonb_build_object('date', sr1.date, 'shiftKey', sr1.shift_key) end,
+    'toShift', case when moved > 0 then jsonb_build_object('date', sr2.date, 'shiftKey', sr2.shift_key) end, 'by', uname);
+end;
+$$;
+revoke all on function transfer_booking_to_hotel(uuid, int, date, text, timestamptz) from public, anon;
+grant execute on function transfer_booking_to_hotel(uuid, int, date, text, timestamptz) to authenticated;
+
+create or replace function calma_schema_version() returns int language sql immutable as $$ select 70 $$;
 revoke all on function calma_schema_version() from public, anon;
 grant execute on function calma_schema_version() to authenticated;
 -- PostgREST بيحمّل الدوال الجديدة في الـ cache؛ من غير ده ممكن تفضل "مش موجودة" لحد ما الخدمة تتعمل لها restart

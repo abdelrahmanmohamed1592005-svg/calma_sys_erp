@@ -1,7 +1,7 @@
 // مدير الشيفت + حساب المطوّر المخفي + تصحيح يومية قديمة (والمدفوع والعهدة بيتحدّثوا لوحدهم) + مدفوع قبل السيستم
 // + التقرير بيحسب عهدة الفيزا المكتوبة بالإيد + كروت تحصيل اليوم مفصّلة.
 import { test, expect } from "../fixtures";
-import { login, logout, goTab, toast, addBooking, claimShift, openRoom, cairoDate, shiftDay, myShiftKey, SHIFT_LABEL, digits, openPaySections } from "../ui";
+import { login, logout, goTab, toast, addBooking, claimShift, openRoom, cairoDate, field, shiftDay, myShiftKey, SHIFT_LABEL, digits, openPaySections } from "../ui";
 import { readFileSync } from "node:fs";
 const addDaysStr = (d, n) => { const t = new Date(d + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 
@@ -329,6 +329,38 @@ test("دفع بعملتين مش مصري: حجز دولار والجيست دف
   await panel.getByTestId("pay-record").click();                       // فاضي = كامل المتبقي بالجنيه (0.04 × 50 = 2 جنيه)
   await expect(toast(page)).toContainText("تم تسجيل 2 EGP");
   expect(Number((await booking(env, b)).amount_paid)).toBe(100);
+});
+
+test("حجز جديد: الدفع وقت الحجز بأكتر من عملة (300 دولار + 150 يورو) - سعر الدولار واليورو بيتكتبوا جنب الدفعة", async ({ page, env }) => {
+  await users(env);
+  await page.goto("/");
+  await login(page, "ahmed");
+  await claimShift(page);
+  await goTab(page, "الحجوزات");
+  await page.getByRole("button", { name: /حجز جديد/ }).click();
+  const form = page.locator(".cx-card[data-calma-editing]");
+  await form.locator("select.cx-select").first().selectOption("613");
+  await field(page, "اسم النزيل").fill("Multi Cur");
+  await field(page, "تاريخ الخروج").fill(cairoDate(10));
+  await page.locator("xpath=//label[contains(.,'السعر لليلة')]/following-sibling::div//input[@type='number']").fill("46.39");
+  await page.locator("xpath=//label[contains(.,'السعر لليلة')]/following-sibling::div//select").selectOption("USD");
+  await page.getByTestId("advance-amount").fill("300");
+  await page.getByTestId("advance-add-line").click();
+  await page.getByTestId("advance-extra-amount-0").fill("150");
+  await page.getByTestId("advance-extra-currency-0").selectOption("EUR");
+  // من غير سعر: الحجز مابيتحفظش
+  await form.getByRole("button", { name: /حفظ الحجز/ }).click();
+  await expect(toast(page)).toContainText("بالمصري جنب الدفعة");
+  expect((await env.q("select count(*)::int n from bookings where guest_name = 'Multi Cur'"))[0].n).toBe(0);
+  await page.getByTestId("advance-extra-0-rate-USD").fill("50");
+  await page.getByTestId("advance-extra-0-rate-EUR").fill("58");
+  await form.getByRole("button", { name: /حفظ الحجز/ }).click();
+  await expect(form).toHaveCount(0);
+  const bk = (await env.q("select id, amount_paid::float paid, fx_rates from bookings where guest_name = 'Multi Cur'"))[0];
+  expect(bk.fx_rates).toEqual({ USD: 50, EUR: 58 });
+  expect(bk.paid).toBe(474);                                        // 300 + 150 × 58 ÷ 50 = 300 + 174
+  const rows = await env.q("select r from shift_records, jsonb_array_elements(rows) r where r ->> 'bookingId' = $1", [bk.id]);
+  expect(rows.map((x) => [Number(x.r.collectionAmt), x.r.collectionCurrency]).sort()).toEqual([[150, "EUR"], [300, "USD"]]);
 });
 
 test("فورم الحجز: خانة سعر العملة بالمصري بتتحفظ على الحجز", async ({ page, env }) => {

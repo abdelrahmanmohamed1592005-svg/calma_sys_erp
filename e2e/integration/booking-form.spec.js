@@ -261,3 +261,20 @@ test.describe("البحث والتصفية في قائمة الحجوزات", ()
     await expect(page.getByText("Omar Fathy").first()).toBeVisible();
   });
 });
+
+test("جهة الحجز 'أخرى' بملحوظة (سمسار - أحمد): لازم تتكتب، وبتتحفظ وتظهر في القايمة", async ({ page, env }) => {
+  await env.seedUser("rawan", "reservations", "روان");
+  const id = await env.seedBooking({ room: 605, guest: "Broker Guest", start: 1, nights: 2, price: 100 });
+  await page.goto("/");
+  await login(page, "rawan");
+  await goTab(page, "الحجوزات");
+  await page.getByRole("button", { name: "تعديل الحجز" }).first().click();
+  await openMore(page);
+  await page.locator("xpath=//label[contains(.,'جهة الحجز')]/following-sibling::select").selectOption("أخرى");
+  await page.getByRole("button", { name: /حفظ الحجز/ }).click();
+  await expect(toast(page)).toContainText("اكتب مين");
+  await page.getByTestId("source-note").fill("سمسار - أحمد");
+  await page.getByRole("button", { name: /حفظ الحجز/ }).click();
+  await expect.poll(async () => (await env.q("select source, source_note from bookings where id = $1", [id]))[0]).toEqual({ source: "أخرى", source_note: "سمسار - أحمد" });
+  await expect(page.getByText("أخرى - سمسار - أحمد").first()).toBeVisible();
+});

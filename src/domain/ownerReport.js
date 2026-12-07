@@ -5,7 +5,7 @@
   الملف ده بيبني "نموذج ورقة" بس (نص وأرقام، من غير أي واجهة) - نفس النموذج بيتعرض على الشاشة، بيتطبع، وبيترسم صورة تتبعت واتساب.
   شكل الورقة: { id, title, head:[[عنوان, قيمة]], columns:[{key,label,w,align}], rows:[{cells:{key:[سطور]}, tone}], summary:[[عنوان, قيمة]], notes:[نص] }
 */
-import { SHIFTS, roomDisplay } from "./constants";
+import { SHIFTS, roomDisplay, sourceLabel } from "./constants";
 import { arabicWeekday, nightsBetween } from "./dates";
 import { roomStart, guestCodeEntries } from "./bookingLogic";
 import { fmt, currencyKeysOf, computeShiftTotals, bookingGrandTotal, bookingDueLines, otherTotals, otherPaidOf, onlineRoomCovered, describePaymentDetails, EXTRA_KEYS } from "./money";
@@ -28,6 +28,7 @@ export const stripMarks = (s) => String(s ?? "").replace(/[\u2066-\u2069]/g, "")
 const isoDetails = (d) => String(d || "").split(" ").map((w) => (/[\d*]/.test(w) ? ltr(w) : w)).join(" ");
 const roomText = (rooms, number) => { const { ltr: code, word } = roomDisplay(rooms, number); return [ltr(code), word].filter(Boolean); };
 const sumInto = (acc, cur, n) => { if (Math.abs(n) > 0.004) acc[cur] = Math.round(((acc[cur] || 0) + n) * 100) / 100; };
+const sumObjs = (...objs) => { const acc = {}; objs.forEach((o) => Object.entries(o || {}).forEach(([c, v]) => sumInto(acc, c, Number(v) || 0))); return acc; };
 
 /* حجز الغرفة في يوم الورقة: الساكن الليلة بس */
 export function bookingsForDay(bookings, room, date) {
@@ -120,7 +121,7 @@ export function buildRoomsSheet({ rooms, bookings, date, paymentsIndex, hotelNam
           paid: paidLines(b, paymentsIndex?.get?.(b.id)),
           nights: [`${pn.paid} من ${pn.nights}`],
           due: due.length ? due.map((l) => amt(l.due, l.currency)) : ["خالص"],
-          source: [b.source || "", b.checkin === date ? "دخول النهارده" : ""].filter(Boolean),
+          source: [sourceLabel(b), b.checkin === date ? "دخول النهارده" : ""].filter(Boolean),
         },
       });
     });
@@ -189,6 +190,8 @@ export function buildShiftSheet({ record, rooms, hotelName, staffNames }) {
       ["العهدة", egp(record.handover)], ["إجمالي التحصيل", egp(t.cashRoomCollections)]   /* تحصيل الغرف بس - الكافيتيريا (نزلاء واستاف) في "إجمالي الكافيتيريا" لوحدها */, ["إجمالي المصاريف", egp(t.totalExpenses)], ["رصيد الخزينة", egp(t.closingCash)],
       ["الفيزا", moneyText(visaTotal)], ["انستاباي", moneyText(pickMethods(t.byMethodCurrency, TRANSFER))], ["فودافون كاش", moneyText(pickMethods(t.byMethodCurrency, VODAFONE))], ["عملة", moneyText(foreignCash)],
       ["إجمالي الكافيتيريا", moneyText(t.cafeteriaCollections)],
+      // عهدة المصاريف (درج لوحده): اللي اتنقل + اللي اتستلم، والباقي بعد المصاريف
+      ...(record.expenseFloat ? [["عهدة مصاريف (منقولة + مستلمة)", moneyText(sumObjs(record.expenseHandover, record.expenseReceived))], ["باقي عهدة المصاريف", moneyText(t.expenseClosing)]] : []),
       ...otherMethods.map((m) => [m, moneyText(t.byMethodCurrency[m])]),
     ],
     notes: [record.flagged ? "⚠ فيه مشكلة تحتاج متابعة" : "", record.shiftNotes ? `ملاحظات: ${record.shiftNotes}` : ""].filter(Boolean),

@@ -89,9 +89,11 @@ export function money(obj, cur) {
   return fmt(obj?.[cur] || 0);
 }
 
-export function freshShiftRecord(date, shiftKey, staffName, staffUsername, rooms, handover, methodHandover) {
+export function freshShiftRecord(date, shiftKey, staffName, staffUsername, rooms, handover, methodHandover, expenseHandover) {
   return {
     date, shiftKey, staffName, staffUsername, handover: (handover && Object.keys(handover).length > 0) ? handover : { EGP: 0 },
+    // عهدة المصاريف (قرار المالك): درج لوحده - المصاريف بتتصرف منه مش من الإيراد. اللي اتنقل من الشيفت اللي قبله + اللي الموظف استلمه
+    expenseFloat: true, expenseHandover: expenseHandover && typeof expenseHandover === "object" ? expenseHandover : {}, expenseReceived: {},
     // عهدة وسائل الدفع التانية غير الكاش (فيزا/انستاباي/فودافون كاش/تحويل
     // بنكي...) - زي عهدة الكاش بالظبط، بس دي بتمثل قراءة جهاز الدفع (مثلاً)
     // في بداية الشيفت، بتتنقل تلقائيًا من رصيد إقفال الشيفت اللي فات.
@@ -292,9 +294,18 @@ export function computeShiftTotals(record) {
   });
   const handover = record.handover && typeof record.handover === "object" ? record.handover : { EGP: Number(record.handover) || 0 };
   const closingCash = {};
-  currencyKeysOf(handover, cashCollections, totalExpenses).forEach((cur) => {
-    closingCash[cur] = (handover[cur] || 0) + (cashCollections[cur] || 0) - (totalExpenses[cur] || 0);
+  // نظام عهدة المصاريف: الخزينة (الإيراد) = العهدة + التحصيل الكاش بس، والمصاريف من درج عهدة المصاريف لوحده
+  // (نفس calma_record_totals في القاعدة). الشيفتات القديمة بحسابها القديم (المصاريف من الخزينة).
+  const float = !!record.expenseFloat;
+  currencyKeysOf(handover, cashCollections, ...(float ? [] : [totalExpenses])).forEach((cur) => {
+    closingCash[cur] = (Number(handover[cur]) || 0) + (cashCollections[cur] || 0) - (float ? 0 : totalExpenses[cur] || 0);
   });
+  let expenseClosing = null;
+  if (float) {
+    expenseClosing = {};
+    const eh = record.expenseHandover || {}, er = record.expenseReceived || {};
+    currencyKeysOf(eh, er, totalExpenses).forEach((cur) => { expenseClosing[cur] = (Number(eh[cur]) || 0) + (Number(er[cur]) || 0) - (totalExpenses[cur] || 0); });
+  }
   // رصيد كل وسيلة دفع تانية (غير الكاش) دلوقتي = العهدة في بداية الشيفت +
   // اللي اتحصّل بنفس الوسيلة والعملة خلال الشيفت ده. مفيش مصاريف بتتخصم هنا
   // لأن المصاريف بتتدفع كاش عادةً، مش من جهاز الدفع.
@@ -310,8 +321,8 @@ export function computeShiftTotals(record) {
   });
   // تقريب كل المبالغ لقرشين: مجموع أعداد عشرية بيطلّع بقايا زي 75.02999999999999 كانت بتتخزّن وتتنقل كعهدة للشيفت اللي بعده
   const rnd = (o) => { Object.keys(o).forEach((k) => { if (typeof o[k] === "number") o[k] = Math.round(o[k] * 100) / 100; else if (o[k] && typeof o[k] === "object") rnd(o[k]); }); return o; };
-  [totalExpenses, totalCollections, cashCollections, byMethodCurrency, byCategory, closingCash, methodClosing, cafeteriaCollections, roomCollections, cafeteriaGuest, cafeteriaStaff, cashRoomCollections, cafeteriaCash].forEach(rnd);
-  return { totalExpenses, totalCollections, cashCollections, cashRoomCollections, cafeteriaCash, byMethodCurrency, byCategory, closingCash, methodHandover, methodClosing, roomCollections, cafeteriaCollections, cafeteriaGuest, cafeteriaStaff };
+  [totalExpenses, totalCollections, cashCollections, byMethodCurrency, byCategory, closingCash, methodClosing, cafeteriaCollections, roomCollections, cafeteriaGuest, cafeteriaStaff, cashRoomCollections, cafeteriaCash, ...(expenseClosing ? [expenseClosing] : [])].forEach(rnd);
+  return { totalExpenses, totalCollections, cashCollections, cashRoomCollections, cafeteriaCash, byMethodCurrency, byCategory, closingCash, methodHandover, methodClosing, roomCollections, cafeteriaCollections, cafeteriaGuest, cafeteriaStaff, expenseClosing };
 }
 
 /* متابعة رصيد كل وسيلة دفع وعملة عبر شيفتات فترة (مرتّبة زمنيًا)، لكل فندق لوحده وبعدين المجموع:
@@ -341,7 +352,11 @@ export function trackBalances(records) {
     recs.forEach((r) => {
       const t = computeShiftTotals(r);
       const handover = r.handover && typeof r.handover === "object" ? r.handover : { EGP: Number(r.handover) || 0 };
-      touch("كاش", handover, t.cashCollections, t.totalExpenses);
+      touch("كاش", handover, t.cashCollections, r.expenseFloat ? null : t.totalExpenses);
+      if (r.expenseFloat) {
+        const exIn = {}; currencyKeysOf(r.expenseReceived).forEach((c) => { exIn[c] = Number(r.expenseReceived[c]) || 0; });
+        touch("عهدة المصاريف", r.expenseHandover || {}, exIn, t.totalExpenses);
+      }
       new Set([...Object.keys(r.methodHandover || {}), ...Object.keys(t.byMethodCurrency || {})]).forEach((m) => { if (m !== "كاش") touch(m, r.methodHandover?.[m], t.byMethodCurrency?.[m], null); });
     });
     st.forEach((s) => {
@@ -384,11 +399,13 @@ export function cascadeHandover(following, oldTotals, newTotals) {
   let prevOld = oldTotals, prevNew = newTotals;
   for (const rec of following || []) {
     const cashDiff = !same(prevOld.closingCash, prevNew.closingCash), methDiff = !sameMethods(prevOld.methodClosing, prevNew.methodClosing);
-    if (!cashDiff && !methDiff) break;
+    const expDiff = !!(prevOld.expenseClosing || prevNew.expenseClosing) && !same(prevOld.expenseClosing, prevNew.expenseClosing);
+    if (!cashDiff && !methDiff && !expDiff) break;
     const takeCash = cashDiff && same(rec.handover, prevOld.closingCash);
     const takeMeth = methDiff && sameMethods(rec.methodHandover, prevOld.methodClosing);
-    if (!takeCash && !takeMeth) break;
-    const next = { ...rec, ...(takeCash ? { handover: { ...prevNew.closingCash } } : {}), ...(takeMeth ? { methodHandover: JSON.parse(JSON.stringify(prevNew.methodClosing || {})) } : {}) };
+    const takeExp = expDiff && rec.expenseFloat && same(rec.expenseHandover, prevOld.expenseClosing);
+    if (!takeCash && !takeMeth && !takeExp) break;
+    const next = { ...rec, ...(takeCash ? { handover: { ...prevNew.closingCash } } : {}), ...(takeMeth ? { methodHandover: JSON.parse(JSON.stringify(prevNew.methodClosing || {})) } : {}), ...(takeExp ? { expenseHandover: { ...prevNew.expenseClosing } } : {}) };
     changed.push(next);
     prevOld = computeShiftTotals(rec); prevNew = computeShiftTotals(next);
   }

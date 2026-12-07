@@ -55,6 +55,32 @@ test.describe("حجز الشيفت", () => {
     expect(digits(await page.locator("body").innerText())).toContain("777");
   });
 
+  test("عهدة المصاريف: الباقي منها بيتنقل للشيفت اللي بعده (لوحده، مش مع الخزينة)", async ({ page, env }) => {
+    await users(env);
+    const p = prevOf(shiftDay(), myShiftKey());
+    await env.seedShift("sara", { day: p.day, key: p.key, handover: { EGP: 300 } });
+    await env.q("update shift_records set expense_float = true, expense_received = '{\"EGP\": 100}'::jsonb, hotel_rows = '[{\"room\": \"فندق\", \"expenseAmt\": 60, \"expenseCurrency\": \"EGP\"}]'::jsonb where staff_username = 'sara'");
+    await env.q("update shift_records set closed = true, closed_by = 'sara', closing_cash = '{\"EGP\": 300}'::jsonb, expense_closing = '{\"EGP\": 40}'::jsonb where staff_username = 'sara'");
+    await page.goto("/");
+    await login(page, "ahmed");
+    await claimShift(page); await showAllRooms(page);
+    const rec = await ledger(env);
+    expect(rec.expense_float).toBe(true);
+    expect(rec.handover).toEqual({ EGP: 300 });
+    expect(rec.expense_handover).toEqual({ EGP: 40 });
+    await expect(page.getByTestId("expense-closing-EGP")).toContainText("40");
+    // يصرف 30 من الباقي (40) عادي، وبعدين 50 مرفوض
+    const h0 = page.getByTestId("hotel-row-0");
+    await h0.getByPlaceholder("مبلغ المصروف").fill("30");
+    await waitSaved(page);
+    expect(Number((await ledger(env)).hotel_rows[0].expenseAmt)).toBe(30);
+    await h0.getByPlaceholder("مبلغ المصروف").fill("50");
+    await expect(toast(page)).toContainText("مش مكفّية");
+    await waitSaved(page);
+    expect(Number((await ledger(env)).hotel_rows[0].expenseAmt)).toBe(30);
+    await expect(page.getByTestId("expense-closing-EGP")).toContainText("10");
+  });
+
   test("الموظف الجديد بيبدأ → الشيفت اللي قبله (لو لسه مفتوح) بيتقفل تلقائي وعهدته بتتنقل", async ({ page, env }) => {
     await users(env);
     const p = prevOf(shiftDay(), myShiftKey());
@@ -85,7 +111,16 @@ test.describe("تعبئة اليومية وأرصدتها وقفلها", () => {
     await r601.getByPlaceholder("بيان التحصيل").fill("حجز مباشر");
     await r601.getByPlaceholder("المبلغ").fill("300");
     await r601.locator("select.cx-select").nth(1).selectOption("USD");
+    // عهدة المصاريف: من غيرها المصروف مايتسجّلش (درج لوحده - مابيتخصمش من الإيراد)
     const h0 = page.getByTestId("hotel-row-0");
+    await h0.getByPlaceholder("مبلغ المصروف").fill("50");
+    await expect(toast(page)).toContainText("عهدة المصاريف بالـ EGP مش مكفّية");
+    await waitSaved(page);
+    expect(Number((await ledger(env)).hotel_rows[0]?.expenseAmt) || 0).toBe(0);
+    await h0.getByPlaceholder("مبلغ المصروف").fill("");
+    await page.getByTestId("expense-received-EGP").fill("100");
+    await waitSaved(page);
+    expect((await ledger(env)).expense_received).toEqual({ EGP: 100 });
     await h0.locator("select.cx-select").nth(0).selectOption("نظافة");
     await h0.getByPlaceholder("بيان المصروف").fill("مناديل");
     await h0.getByPlaceholder("مبلغ المصروف").fill("50");
@@ -107,8 +142,9 @@ test.describe("تعبئة اليومية وأرصدتها وقفلها", () => {
     rec = await ledger(env);
     expect(rec.handover.EGP).toBe(1000);
 
-    // الأرصدة المعروضة: EGP = 1000 - 50 = 950 ، USD = 300
-    expect(digits(await egpCard.innerText())).toMatch(/رصيدالخزينة950/);
+    // الأرصدة المعروضة: الخزينة EGP = 1000 (المصاريف من عهدة المصاريف: 100 - 50 = 50) ، USD = 300
+    expect(digits(await egpCard.innerText())).toMatch(/رصيدالخزينة1000/);
+    await expect(page.getByTestId("expense-closing-EGP")).toContainText("50");
     const usdCard = block(page, "دولار (USD)");
     expect(digits(await usdCard.innerText())).toMatch(/رصيدالخزينة300/);
 
@@ -123,7 +159,8 @@ test.describe("تعبئة اليومية وأرصدتها وقفلها", () => {
     await expect(page.getByText(/أُقفل بواسطة/)).toBeVisible();
     rec = await ledger(env);
     expect(rec).toMatchObject({ closed: true, closed_by: "أحمد" });
-    expect(rec.closing_cash).toEqual({ EGP: 950, USD: 300 });
+    expect(rec.closing_cash).toEqual({ EGP: 1000, USD: 300 });
+    expect(rec.expense_closing).toEqual({ EGP: 50 });
     expect(rec.total_expenses).toEqual({ EGP: 50 });
     expect(rec.total_collections).toEqual({ USD: 300 });
     expect(rec.cash_collections).toEqual({ USD: 300 });
@@ -167,7 +204,8 @@ test.describe("تعبئة اليومية وأرصدتها وقفلها", () => {
     await page.getByRole("button", { name: /إقفال الشيفت/ }).click();
     await expect(page.getByText(/أُقفل بواسطة/)).toBeVisible();
     rec = await ledger(env);
-    expect(rec.closing_cash).toEqual({ EGP: 940, USD: 300 });
+    expect(rec.closing_cash).toEqual({ EGP: 1000, USD: 300 });
+    expect(rec.expense_closing).toEqual({ EGP: 40 });
     expect(rec.total_expenses).toEqual({ EGP: 60 });
   });
 

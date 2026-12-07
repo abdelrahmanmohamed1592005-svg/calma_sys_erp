@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Pencil, Ban, AlertTriangle, Check, Plus, Printer, Lock, Search, CalendarDays, Moon, Users, CreditCard, Globe, BedDouble, ClipboardList, Wallet, SearchX } from "lucide-react";
 import { PayCurrencySelect, payCurrencyOptions, DateRange, RoomName, roomShortLabel, EmptyState, AutoText, TwoStepButton, PaymentDetailsInline, Logo, GuestCodeChips, GuestCodeHits, RefundBox, MoneyBox, PayBreakdown, PayLinesInline, emptyPayLine, FxRateInputs } from "./shared";
-import { fmt, COMMON_CURRENCIES, PAYMENT_METHODS, emptyPaymentDetails, cleanPaymentDetailsFor, validatePaymentDetailsFor, bookingAmountDue, bookingGrandTotal, bookingHasDue, bookingDueLines, formatMoneyLines, refundStatusOf, bookingFxRate, fxCurrencies } from "../domain/money";
+import { fmt, COMMON_CURRENCIES, PAYMENT_METHODS, emptyPaymentDetails, cleanPaymentDetailsFor, validatePaymentDetailsFor, bookingAmountDue, bookingGrandTotal, bookingHasDue, bookingDueLines, formatMoneyLines, refundStatusOf, bookingFxRate, fxCurrencies, fxRatesNeeded } from "../domain/money";
 import { todayStr, addDays, nightsBetween, uid, arabicDateLong, managerCanCorrect, shiftDayNow } from "../domain/dates";
-import { sourceOptionsFor, BOOKING_STATUSES, roomLabel, SHIFTS } from "../domain/constants";
+import { sourceOptionsFor, BOOKING_STATUSES, roomLabel, SHIFTS, sourceLabel } from "../domain/constants";
 import { findOverlappingBookings, planDuplicateResolution, repricedTotalRoom, earlyLeavePatch, normalizeGuestCodes, duplicateGuestCode, findGuestCodeHits, guestCodeEntries, findGuestCodeConflict, nextGuestNumber } from "../domain/bookingLogic";
 import { useShiftGate } from "../hooks/useShiftGate";
 import { useHotel } from "../lib/hotelContext";
@@ -297,7 +297,11 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
   // اللي اتدفع قبل كده (حجز موجود) + الدفعة المقدّمة دلوقتي (حجز جديد بس)
   const paidBefore = isExistingBooking ? Number(originalBooking?.amountPaid) || 0 : 0;
   // سطر بعملة تانية (الجنيه أو عملة سعرها متحدد على الحجز) بيتحسب بمقابله بعملة الحجز
-  const extraLineCovered = (l) => { const a = Math.max(0, Number(l.amount) || 0); const c = l.currency || form?.currency; return c && form && c !== form.currency ? a / (bookingFxRate(form, c) || Infinity) : a; };
+  // الفورم كحجز (عملته وأسعار العملات اللي اتكتبت) - عشان سطور الدفع تعرف أنهي عملة محتاجة سعر بالمصري
+  const formBk = form ? { ...form, fxRates: Object.fromEntries(Object.entries(form.fxRates || {}).filter(([, v]) => Number(v) > 0).map(([c, v]) => [c, Number(v)])), otherCharges: form.otherCharges || {} } : null;
+  const lineRates = (l) => Object.fromEntries(Object.entries(l.rates || {}).filter(([, v]) => Number(v) > 0).map(([c, v]) => [c, Number(v)]));
+  // سطر بعملة تانية بيتحسب بمقابله بعملة الحجز (بسعر الحجز أو السعر اللي اتكتب جنب السطر)
+  const extraLineCovered = (l) => { const a = Math.max(0, Number(l.amount) || 0); const c = l.currency || form?.currency; return c && form && c !== form.currency ? a / (bookingFxRate({ ...formBk, fxRates: { ...formBk.fxRates, ...lineRates(l) } }, c) || Infinity) : a; };
   const advanceNow = form && !collectionLocked ? extraLineCovered(form.payNow || {}) + (form.payMore || []).reduce((t, l) => t + extraLineCovered(l), 0) : 0;
   // مدفوع قبل السيستم بيتكتب من الفورم (حجز جديد أو تعديل): في التعديل المدفوع الحالي فيه القديم، فبنحسب الفرق بس
   const priorOld = isExistingBooking ? Number(originalBooking?.paymentDetails?.priorPaid) || 0 : 0;
@@ -404,6 +408,12 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
       const e2 = validatePaymentDetailsFor(l.method, l.details);
       if (e2) { showToast(e2); return; }
     }
+    // أي سطر بعملة مالهاش سعر بالمصري لا على الحجز ولا جنبه: بنوقف قبل الحفظ (مايتحفظش الحجز والدفعة لأ)
+    const payLinesAll = [...(advance > 0 ? [{ ...payNow, amount: advance, currency: payNow.currency || form.currency }] : []), ...moreLines.map((l) => ({ ...l, currency: l.currency || form.currency }))];
+    for (const l of payLinesAll) {
+      const miss = fxRatesNeeded(formBk, l.currency).filter((c) => !(Number(l.rates?.[c]) > 0));
+      if (miss.length) { showToast(`اكتب سعر الـ ${miss.join(" و ")} بالمصري جنب الدفعة (${l.amount} ${l.currency})`); return; }
+    }
     const payMethod = advance > 0 && !isExistingBooking ? payNow.method : (originalBooking?.paymentMethod || "كاش");
     // وسيلة وتفاصيل التحصيل دلوقتي (في التعديل مابتغيّرش وسيلة الحجز نفسه)
     const advMethod = payNow.method || "كاش";
@@ -417,7 +427,7 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
       ? { ...emptyPaymentDetails(), onlinePaid: true, ref: sanitizeText(pd.ref, 200), onlineRoomAmount: keepCover ? Number(origPd.onlineRoomAmount) : totalRoomNum }
       : advance > 0 && !isExistingBooking ? cleanPaymentDetailsFor(payNow.method, payNow.details) : (originalBooking?.paymentDetails || emptyPaymentDetails());
     let cleaned = {
-      ...form, room: Number(form.room), guestName: sanitizeText(form.guestName, 120), phone: sanitizeText(form.phone, 40), code: sanitizeText(form.code, 60), notes: sanitizeText(form.notes, 1000),
+      ...form, room: Number(form.room), guestName: sanitizeText(form.guestName, 120), phone: sanitizeText(form.phone, 40), code: sanitizeText(form.code, 60), notes: sanitizeText(form.notes, 1000), sourceNote: sanitizeText(form.sourceNote || "", 120),
       pax: Math.max(1, Math.floor(Number(form.pax) || 1)), priceNight: priceNightNum, totalRoom: totalRoomNum, amountPaid: isExistingBooking ? Number(originalBooking?.amountPaid) || 0 : 0,
       extras: clampedExtras, earlyCheckin: { ...clampedEarlyCheckin, note: sanitizeText(clampedEarlyCheckin.note, 300) }, paymentMethod: payMethod, paymentDetails: cleanPaymentDetails, needsRoomReview: false, approvalStatus: "approved",
     };
@@ -429,6 +439,7 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
     const visaFee = advance > 0 && payNow.method === "فيزا" && (!payNow.currency || payNow.currency === form.currency) ? Math.round((Number(payNow.fee) || 0) * 100) / 100 : 0;
     if (!Number.isFinite(visaFee) || visaFee < 0) { showToast("رسوم الفيزا لازم تكون صفر أو أكتر"); return; }
     if (!cleaned.guestName) { showToast("لازم تحدد الغرفة واسم النزيل"); return; }
+    if (cleaned.source === "أخرى" && !String(cleaned.sourceNote || "").trim()) { showToast("جهة الحجز \"أخرى\": اكتب مين (مثلًا سمسار - أحمد)"); return; }
     cleaned.guestCodes = normalizeGuestCodes(Array.from({ length: cleaned.pax }, (_, i) => sanitizeText(form.guestCodes?.[i] ?? "", 40)), cleaned.pax);
     const monthClash = findGuestCodeConflict(bookings, cleaned.guestCodes, cleaned.checkin, cleaned.id);
     if (monthClash) { showToast(`الكود ${monthClash.code} مستخدم الشهر ده بالفعل (غرفة ${monthClash.room} - ${monthClash.guestName}) - اختار كود تاني`); return; }
@@ -513,17 +524,27 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
       if (onRefresh) await onRefresh();
     }
     // الدفعة المقدّمة بتتسجّل بعملية ذرية في القاعدة (الحجز + اليومية + كافيتيريا النزيل) بعد حفظ الحجز
-    if (advance > 0) {
+    // أسعار العملات اللي اتكتبت جنب سطور الدفع بتتحفظ على الحجز الأول (مرة واحدة)، وبعدين الدفعات بتتسجّل بيها
+    let payBk = { ...cleaned, ...(res.data || {}), id: savedId };
+    let ratesErr = false;
+    const bkBeforeRates = payBk;      // لو اتحفظ سعر عملة الحجز اتحدّث - الدفعة مابتستناش updated_at القديم
+    if (payLinesAll.length) {
+      const rated = await ensureLineRates(payBk, payLinesAll);
+      if (rated.error) ratesErr = true;
+      if (rated.error) payFailed = `⚠ الحجز اتحفظ لكن سعر العملة ماتسجّلش: ${rated.error} - الدفعات ماتسجّلتش، سجّلها من "تعديل المدفوع"`;
+      else payBk = rated.booking;
+    }
+    if (advance > 0 && !ratesErr) {
       const advCur = payNow.currency && payNow.currency !== cleaned.currency ? payNow.currency : cleaned.currency;
-      const payRes = await recordAnyPayment({ ...cleaned, ...(res.data || {}), id: savedId }, { amount: advance, currency: advCur, method: advMethod, details: advDetails, note: isExistingBooking ? "تحصيل" : "تحصيل حجز جديد", expectedUpdatedAt: curChangeDone ? null : res.data?.updatedAt });
+      const payRes = await recordAnyPayment(payBk, { amount: advance, currency: advCur, method: advMethod, details: advDetails, note: isExistingBooking ? "تحصيل" : "تحصيل حجز جديد", expectedUpdatedAt: curChangeDone || payBk !== bkBeforeRates ? null : res.data?.updatedAt });
       if (!payRes.error) advanceOk = true;
       if (payRes.error) { payFailed = `⚠ الحجز اتحفظ لكن الدفعة (${fmt(advance)} ${cleaned.currency} - ${payMethod}) ماتسجّلتش: ${payRes.error} - سجّلها من زرار "تسجيل دفعة" على الحجز في القايمة`.replace(` - ${payMethod})`, ` - ${advMethod})`); }
       else if (onRefresh) await onRefresh();
     }
-    for (const l of moreLines) {
+    for (const l of ratesErr ? [] : moreLines) {
       const det = cleanPaymentDetailsFor(l.method, l.details);
       const lc = l.currency && l.currency !== cleaned.currency ? l.currency : cleaned.currency;
-      const r2 = await recordAnyPayment({ ...cleaned, ...(res.data || {}), id: savedId }, { amount: Number(l.amount), currency: lc, method: l.method, details: det, note: isExistingBooking ? "تحصيل" : "تحصيل حجز جديد" });
+      const r2 = await recordAnyPayment(payBk, { amount: Number(l.amount), currency: lc, method: l.method, details: det, note: isExistingBooking ? "تحصيل" : "تحصيل حجز جديد" });
       if (r2.error) { payFailed += `${payFailed ? " | " : "⚠ "}الدفعة (${fmt(Number(l.amount))} ${lc} - ${l.method}) ماتسجّلتش: ${r2.error}`; }
     }
     // رسوم الفيزا اللي اتدفعت مع الدفعة المقدّمة: صف "رسوم فيزا" في اليومية وبتتحسب على النزيل
@@ -754,7 +775,8 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
                   <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{isExistingBooking ? "تحصيل دلوقتي (اختياري) - بوسيلة أو أكتر، وبيتسجّل في اليومية" : "المدفوع حتى الآن (اختياري) - بيتسجّل في اليومية بوسيلته وتفاصيله"}</div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 8, alignItems: "start" }}>
                     <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>المبلغ المدفوع / ديبوزيت ({form.payNow?.currency || form.currency})</label><input className="cx-input" data-testid="advance-amount" type="number" min="0" value={form.payNow?.amount ?? ""} onChange={(e) => setForm({ ...form, payNow: { ...form.payNow, amount: e.target.value } })} /></div>
-                    {fxCurrencies(form).length > 0 && <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>العملة (بسعر الحجز)</label><select className="cx-select" data-testid="advance-currency" value={form.payNow?.currency || form.currency} onChange={(e) => setForm({ ...form, payNow: { ...form.payNow, currency: e.target.value, fee: "" } })}>{[form.currency, ...fxCurrencies(form)].map((c) => <option key={c} value={c}>{c}</option>)}</select></div>}
+                    <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>العملة</label><select className="cx-select" data-testid="advance-currency" value={form.payNow?.currency || form.currency} onChange={(e) => setForm({ ...form, payNow: { ...form.payNow, currency: e.target.value, fee: "" } })}>{[form.currency, ...COMMON_CURRENCIES.filter((c) => c !== form.currency)].map((c) => <option key={c} value={c}>{c}</option>)}</select>
+                      <div style={{ marginTop: 4 }}><FxRateInputs booking={formBk} currency={form.payNow?.currency || form.currency} rates={form.payNow?.rates} onChange={(r) => setForm({ ...form, payNow: { ...form.payNow, rates: r } })} testid="advance" /></div></div>
                     <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>طريقة الدفع</label><select className="cx-select" data-testid="advance-method" value={form.payNow?.method || "كاش"} onChange={(e) => setForm({ ...form, payNow: { ...form.payNow, method: e.target.value, details: emptyPaymentDetails() } })}>{PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
                     <div><PaymentDetailsInline compact={false} testid="advance" method={form.payNow?.method || "كاش"} details={form.payNow?.details} onChange={(d) => setForm({ ...form, payNow: { ...form.payNow, details: d } })} /></div>
                     {form.payNow?.method === "فيزا" && (!form.payNow?.currency || form.payNow.currency === form.currency) && <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>رسوم فيزا ({form.currency}) - بتتدفع مع المبلغ</label><input className="cx-input" data-testid="advance-visa-fee" type="number" min="0" placeholder="0" value={form.payNow?.fee ?? ""} onChange={(e) => setForm({ ...form, payNow: { ...form.payNow, fee: e.target.value } })} /></div>}
@@ -764,14 +786,15 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
                     return (
                       <div key={i} data-testid={"advance-extra-" + i} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 8, alignItems: "start", marginTop: 8, paddingTop: 8, borderTop: "1px dotted var(--hair)" }}>
                         <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>المبلغ ({l.currency || form.currency})</label><input className="cx-input" data-testid={"advance-extra-amount-" + i} type="number" min="0" value={l.amount} onChange={(e) => upd({ amount: e.target.value })} /></div>
-                        {fxCurrencies(form).length > 0 && <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>العملة (بسعر الحجز)</label><select className="cx-select" data-testid={"advance-extra-currency-" + i} value={l.currency || form.currency} onChange={(e) => upd({ currency: e.target.value })}>{[form.currency, ...fxCurrencies(form)].map((c) => <option key={c} value={c}>{c}</option>)}</select></div>}
+                        <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>العملة</label><select className="cx-select" data-testid={"advance-extra-currency-" + i} value={l.currency || form.currency} onChange={(e) => upd({ currency: e.target.value })}>{[form.currency, ...COMMON_CURRENCIES.filter((c) => c !== form.currency)].map((c) => <option key={c} value={c}>{c}</option>)}</select>
+                          <div style={{ marginTop: 4 }}><FxRateInputs booking={formBk} currency={l.currency || form.currency} rates={l.rates} onChange={(r) => upd({ rates: r })} testid={"advance-extra-" + i} /></div></div>
                         <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>طريقة الدفع</label><select className="cx-select" data-testid={"advance-extra-method-" + i} value={l.method} onChange={(e) => upd({ method: e.target.value, details: emptyPaymentDetails() })}>{PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
                         <div><PaymentDetailsInline compact={false} testid={"advance-extra-" + i} method={l.method} details={l.details} onChange={(d) => upd({ details: d })} /></div>
                         <div><button type="button" className="cx-btn cx-btn-outline" style={{ marginTop: 18 }} onClick={() => setForm({ ...form, payMore: form.payMore.filter((_, j) => j !== i) })}>شيل</button></div>
                       </div>
                     );
                   })}
-                  <button type="button" className="cx-btn cx-btn-outline" data-testid="advance-add-line" style={{ marginTop: 8, fontSize: 13 }} onClick={() => setForm({ ...form, payMore: [...(form.payMore || []), { amount: "", currency: form.currency, method: "كاش", details: emptyPaymentDetails() }] })}><Plus size={13} /> دفعة تانية بوسيلة تانية</button>
+                  <button type="button" className="cx-btn cx-btn-outline" data-testid="advance-add-line" style={{ marginTop: 8, fontSize: 13 }} onClick={() => setForm({ ...form, payMore: [...(form.payMore || []), { amount: "", currency: form.currency, method: "كاش", details: emptyPaymentDetails() }] })}><Plus size={13} /> دفعة تانية بوسيلة أو عملة تانية</button>
                 </div>
                 </PaySec>
               )}
@@ -796,7 +819,8 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
           <details data-testid="form-more" open={!!((Number(form.extras?.tours) || 0) || (Number(form.extras?.pickup) || 0) || form.earlyCheckin?.applied || form.paymentDetails?.onlinePaid || form.notes || (form.source && form.source !== "مباشر") || (form.status && form.status !== "مؤكد"))} style={{ marginTop: 10 }}>
             <summary style={{ cursor: "pointer", fontSize: 14, fontWeight: 600, color: "var(--teal)" }}>افتح الخيارات الإضافية</summary>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))", gap: 8, marginTop: 8 }}>
-              <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>جهة الحجز</label><select className="cx-select" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>{sourceOptionsFor(form.source).map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
+              <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>جهة الحجز</label><select className="cx-select" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>{sourceOptionsFor(form.source).map((s) => <option key={s} value={s}>{s}</option>)}</select>
+                {form.source === "أخرى" && <input className="cx-input" data-testid="source-note" aria-label="جهة الحجز - التفاصيل" maxLength={120} placeholder="مين؟ مثلًا: سمسار - أحمد / تبع فلان" style={{ marginTop: 4 }} value={form.sourceNote || ""} onChange={(e) => setForm({ ...form, sourceNote: e.target.value })} />}</div>
               {perms.editBookings && <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>الحالة</label><select className="cx-select" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>{BOOKING_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></div>}
             </div>
           <div className="cx-card" style={{ marginTop: 10, padding: 10, background: "var(--paper2)" }}>
@@ -897,7 +921,7 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
                   <span><Moon size={14} aria-hidden="true" />{nightsBetween(b.checkin, b.checkout)} ليلة</span>
                   <span><Users size={14} aria-hidden="true" />{b.pax} فرد</span>
                   {!b.paymentDetails?.onlinePaid && <span><CreditCard size={14} aria-hidden="true" />{b.paymentMethod}</span>}
-                  <span><Globe size={14} aria-hidden="true" />{b.source}</span>
+                  <span><Globe size={14} aria-hidden="true" />{sourceLabel(b)}</span>
                 </div>
                 <GuestCodeChips codes={guestCodeEntries(b)} />
               </div>
