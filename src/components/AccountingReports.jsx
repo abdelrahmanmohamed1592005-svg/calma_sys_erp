@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { Download, ShieldAlert } from "lucide-react";
 import { stackLabels } from "./shared";
 import { fmt, currencyKeysOf } from "../domain/money";
-import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, expenseLedger, collectionsJournal, electronicPayments, cashBook, incomeStatement, toCSV, describeAuditEvent, AGING_BUCKETS, SERVICE_LABELS } from "../domain/accounting";
+import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, expenseLedger, collectionsJournal, electronicPayments, cashBook, incomeStatement, toCSV, describeAuditEvent, AGING_BUCKETS, SERVICE_LABELS } from "../domain/accounting";
 import { listMoneyAudit, AUDIT_LIMIT } from "../data/audit";
 import { settleOldDues } from "../data/payments";
 import { todayStr, addDays } from "../domain/dates";
@@ -135,7 +135,6 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
   const income = useMemo(() => incomeStatement(revenue, expenses), [revenue, expenses]);
   const aging = useMemo(() => receivablesAging(bookings, to), [bookings, to]);
   const deposits = useMemo(() => advanceDeposits(bookings, to), [bookings, to]);
-  const cancels = useMemo(() => cancellationsAndRefunds(bookings, from, to), [bookings, from, to]);
 
   const [audit, setAudit] = useState(null);
   const [auditErr, setAuditErr] = useState(false);
@@ -197,8 +196,6 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
           <div style={{ fontWeight: 700, marginBottom: 4 }}>أرصدة مهمة في نهاية الفترة ({to})</div>
           <div>مديونيات على النزلاء: <b><MI obj={aging.grand} /></b></div>
           <div>عرابين على حجوزات جاية (التزام على الفندق): <b><MI obj={deposits.total} /></b></div>
-          <div>عجز العهدة في الفترة: <b style={{ color: "var(--rust)" }}><MI obj={cash.variance.shortage} /></b> · زيادة: <b><MI obj={cash.variance.surplus} /></b></div>
-          <div>ردود فلوس معلقة على حجوزات ملغية: <b><MI obj={cancels.sums.pending} /></b></div>
         </div>
       </>)}
 
@@ -212,11 +209,11 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
       {tab === "cash" && (<>
         <div className="cx-card" style={{ padding: 12, marginBottom: 14, fontSize: 13 }}>
           إجمالي العجز: <b style={{ color: "var(--rust)" }}><MI obj={cash.variance.shortage} /></b> · إجمالي الزيادة: <b><MI obj={cash.variance.surplus} /></b>
-          <div style={{ color: "var(--muted)", fontSize: 12.5, marginTop: 4 }}>الرصيد الدفتري = العهدة المستلمة + التحصيل الكاش − المصاريف من الخزينة. الفرق = العهدة اللي استلمها الشيفت اللي بعده − الرصيد الدفتري (بالسالب = عجز).</div>
+          <div style={{ color: "var(--muted)", fontSize: 12.5, marginTop: 4 }}>الرصيد الدفتري = عهدة الخزينة المستلمة (مش عهدة المصاريف) + التحصيل الكاش − المصاريف المدفوعة من الخزينة. الفرق = العهدة اللي استلمها الشيفت اللي بعده − الرصيد الدفتري (بالسالب = عجز).</div>
         </div>
         <Table title="دفتر الخزينة (الكاش) شيفت بشيفت" testid="acc-cashbook" file={`دفتر_الخزينة_${tag}.csv`} rows={cash.rows}
           cols={[...hcol, { h: "التاريخ", r: (x) => <bdi dir="ltr">{x.date}</bdi>, x: (x) => x.date }, { h: "الشيفت", r: (x) => x.shift }, { h: "الموظف", r: (x) => x.staffName },
-            { h: "عهدة أول الشيفت", r: (x) => <M obj={x.opening} />, x: (x) => moneyText(x.opening) }, { h: "تحصيل كاش", r: (x) => <M obj={x.cashIn} />, x: (x) => moneyText(x.cashIn) },
+            { h: "عهدة الخزينة أول الشيفت", r: (x) => <M obj={x.opening} />, x: (x) => moneyText(x.opening) }, { h: "تحصيل كاش", r: (x) => <M obj={x.cashIn} />, x: (x) => moneyText(x.cashIn) },
             { h: "مصاريف من الخزينة", r: (x) => <M obj={x.expenses} />, x: (x) => moneyText(x.expenses) }, { h: "الرصيد الدفتري", r: (x) => <b><M obj={x.closing} /></b>, x: (x) => moneyText(x.closing) },
             { h: "استلمه الشيفت اللي بعده", r: (x) => (x.nextOpening ? <><M obj={x.nextOpening} /><div style={{ fontSize: 11.5, color: "var(--muted)" }}>{x.nextStaff}</div></> : "—"), x: (x) => (x.nextOpening ? moneyText(x.nextOpening) : "") },
             { h: "الفرق", r: (x) => (Object.keys(x.diff).length ? <b style={{ color: Object.values(x.diff).some((v) => v < 0) ? "var(--rust)" : "#2F7A4A" }}><M obj={x.diff} /></b> : "✓"), x: (x) => moneyText(x.diff) },

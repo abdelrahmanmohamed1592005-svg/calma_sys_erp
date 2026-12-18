@@ -355,6 +355,7 @@ export function describeAuditEvent(e) {
     return { ...base, kind: e.action === "insert" ? "يومية جديدة" : "تعديل يومية", level: "info", text: label };
   }
   if (e.tbl === "staff_cafeteria") return { ...base, kind: "كافيتيريا استاف", level: e.action === "delete" ? "high" : "info", text: `${n.consumer_name || o.consumer_name || ""} · ${num(n.amount ?? o.amount)} ${n.currency || o.currency || ""} · مدفوع ${num(n.paid_amount ?? o.paid_amount)}` };
+  if (e.tbl === "settlement") return { ...base, hotelId: n.hotel_id ?? null, kind: "تسوية أرصدة قديمة", level: "high", text: `${num(n.count)} حجز خرج لحد ${n.before || ""} · ${currencyKeysOf(n.totals || {}).map((c) => `${num(n.totals[c])} ${c}`).join(" + ")} · ${n.note || ""}` };
   if (e.tbl === "profiles") return { ...base, kind: "حسابات المستخدمين", level: "high", text: `${n.username || o.username || ""} · ${o.role || ""}${o.role !== n.role ? " ← " + (n.role || "") : ""}${o.active !== n.active ? (n.active ? " · اتفعّل" : " · اتوقف") : ""}` };
   return { ...base, kind: e.action, level: "info", text: "" };
 }

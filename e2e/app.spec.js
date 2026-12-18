@@ -256,7 +256,8 @@ test.describe("التقارير", () => {
     await expect(page.getByTestId("acc-income")).toBeVisible();
     await expect(page.getByTestId("acc-occupancy")).toBeVisible();
     await expect(page.getByTestId("acc-tab-cancel")).toHaveCount(0);
-    for (const [tab, box] of [["daily", "acc-daily"], ["cash", "acc-cashbook"], ["collections", "acc-collections"], ["epay", "acc-epay-lines"], ["expenses", "acc-expenses"], ["ar", "acc-aging"], ["audit", "acc-audit"]]) {
+    await expect(page.getByTestId("acc-tab-audit")).toHaveCount(0); // سجل التدقيق للمطوّر بس
+    for (const [tab, box] of [["daily", "acc-daily"], ["cash", "acc-cashbook"], ["collections", "acc-collections"], ["epay", "acc-epay-lines"], ["expenses", "acc-expenses"], ["ar", "acc-aging"]]) {
       await page.getByTestId("acc-tab-" + tab).click();
       await expect(page.getByTestId(box)).toBeVisible();
     }
