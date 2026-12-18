@@ -5882,9 +5882,9 @@ begin
   keep := case TG_TABLE_NAME
     when 'bookings' then array['amount_paid','status','refund_pending','refund_decision','settled','currency','total_room','price_night','checkin','checkout','room',
                                'guest_name','phone','code','hotel_id','created_by','left_early','source']
-    when 'staff_cafeteria' then array['amount','paid_amount','consumer_name','currency']
+    when 'staff_cafeteria' then array['amount','paid_amount','consumer_name','currency','hotel_id']
     when 'profiles' then array['username','role','active']
-    else array['closed','closed_by','date','shift_key','staff_username','total_collections','closing_cash'] end;
+    else array['closed','closed_by','date','shift_key','staff_username','total_collections','closing_cash','handover','method_handover','expense_received','hotel_id'] end;
   o := case when TG_OP = 'INSERT' then null
             when TG_OP = 'DELETE' and TG_TABLE_NAME = 'bookings' then to_jsonb(old) - 'stay_range' - 'occ_range'
             else (select coalesce(jsonb_object_agg(k, v), '{}') from jsonb_each(to_jsonb(old)) e(k, v) where k = any(keep)) end;
@@ -6049,7 +6049,37 @@ create trigger profiles_revoke_on_deactivate after update on profiles
   for each row execute function profiles_revoke_on_deactivate();
 
 
-create or replace function calma_schema_version() returns int language sql immutable as $$ select 72 $$;
+-- ============================================================================
+-- ٢٣) اليومية: أرقام الإقفال بتتحسب في السيرفر (مراجعة أمنية - نسخة ٧٣)
+--  كان موظف الشيفت يقدر يقفل شيفته ويكتب بإيده "رصيد الخزينة" و"إجمالي التحصيل" بأي رقم
+--  (مثلًا ١ جنيه والدرج فيه ٥٣٠٠) - والتقارير والعهدة اللي بعده بيقروا الأرقام المحفوظة دي.
+--  دلوقتي أي شيفت مقفول أرقامه المحفوظة = حساب السيرفر من صفوف اليومية نفسها، مهما اتبعت إيه.
+--  وتغيير العهدة بيتسجّل في سجل المراجعة (العهدة بيكتبها الموظف بعد ما يعدّ الدرج - ده مقصود).
+-- ============================================================================
+create or replace function shift_records_server_totals()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare t jsonb;
+begin
+  -- محرر SQL / الصيانة / service_role (مفيش مستخدم) موثوقين؛ أي كتابة من التطبيق (حتى عن طريق الدوال) أرقامها بتتحسب هنا
+  if auth.uid() is null or not coalesce(new.closed, false) then return new; end if;
+  t := calma_record_totals(new.rows, new.cafeteria, new.cafeteria_rows, new.hotel_rows, new.handover, new.method_handover,
+                           new.expense_float, new.expense_handover, new.expense_received);
+  new.total_expenses := t -> 'total_expenses';
+  new.total_collections := t -> 'total_collections';
+  new.cash_collections := t -> 'cash_collections';
+  new.by_method_currency := t -> 'by_method_currency';
+  new.by_category := t -> 'by_category';
+  new.closing_cash := t -> 'closing_cash';
+  new.method_closing := t -> 'method_closing';
+  new.expense_closing := t -> 'expense_closing';
+  return new;
+end;
+$$;
+drop trigger if exists shift_records_zz_server_totals on shift_records;
+create trigger shift_records_zz_server_totals before insert or update on shift_records
+  for each row execute function shift_records_server_totals();
+
+create or replace function calma_schema_version() returns int language sql immutable as $$ select 73 $$;
 revoke all on function calma_schema_version() from public, anon;
 grant execute on function calma_schema_version() to authenticated;
 -- PostgREST بيحمّل الدوال الجديدة في الـ cache؛ من غير ده ممكن تفضل "مش موجودة" لحد ما الخدمة تتعمل لها restart

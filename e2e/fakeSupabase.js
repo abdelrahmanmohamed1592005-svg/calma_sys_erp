@@ -27,7 +27,7 @@ export async function installFakeSupabase(page, opts = {}) {
     users,
     profiles: users.map((u) => u.profile),
     rooms: ROOMS.map((r) => ({ ...r })),
-    room_overrides: [], bookings: [], shift_records: [], shift_claims: [], activity_log: [],
+    room_overrides: [], bookings: [], shift_records: [], shift_claims: [], activity_log: [], money_audit: [],
     requests: [], // كل طلبات REST (للتأكد من اللي اتبعت فعلاً)
     functionCalls: [],
   };
