@@ -5833,7 +5833,223 @@ $$;
 revoke all on function transfer_booking_to_hotel(uuid, int, date, text, timestamptz) from public, anon;
 grant execute on function transfer_booking_to_hotel(uuid, int, date, text, timestamptz) to authenticated;
 
-create or replace function calma_schema_version() returns int language sql immutable as $$ select 71 $$;
+-- ============================================================================
+-- ٢٢) تحصين ضد الحجوزات الوهمية والتخريب (مراجعة أمنية - نسخة ٧٢)
+--
+--  اللي اتقفل هنا (كله كان شغّال فعليًا عن طريق الـ API مباشرة من غير الواجهة):
+--   - حجز بتاريخ قديم (مثلاً ٢٠٢٠) أو حجز "خرج" مسجّل بأثر رجعي = تاريخ مزيّف.
+--   - حجز لمدة سنين (لحد ٢٠٨١) أو بعد سنين = غرفة مقفولة للأبد.
+--   - حجز من غير اسم نزيل.
+--   - مئات الحجوزات/الحذف في طلب واحد، أو بسرعة غير طبيعية (سكريبت تخريب).
+--   - موظف الشيفت يعدّل (يمسح أسماء/تليفونات) حجوزات قديمة خلصت من زمان.
+--   - مدير الحجوزات يمسح حجز بدأ أو خلص (كان بيمسح أثر نزيل قعد ومادفعش).
+--   - إنشاء حجز من غير فلوس ماكانش بيتسجّل في سجل المراجعة، والمسح كان
+--     بيتسجّل من غير اسم النزيل ولا الكود.
+--   - جلسات الدخول القديمة لموظف اتعطّل كانت بتفضل صالحة لو حسابه رجع.
+--  الدوال الرسمية (دفع/رد/نقل/تحويل/عملة/تصحيح/المطوّر) معفية لأنها بتتحقق بنفسها.
+-- ============================================================================
+
+-- هل إحنا جوه دالة سيرفر رسمية (أو محرر SQL / صيانة من غير جلسة مستخدم)؟
+create or replace function calma_trusted_context()
+returns boolean language sql stable security definer set search_path = public as $$
+  select auth.uid() is null
+      or exists (select 1 from unnest(array['calma.pay_rpc','calma.refund_rpc','calma.move_rpc','calma.currency_rpc',
+                                            'calma.currency_fix','calma.correct_rpc','calma.correction_ok','calma.dev_delete',
+                                            'calma.helpers_rpc','calma.staff_rpc','calma.transfer_rpc']) k
+                 where coalesce(current_setting(k, true), '') = '1');
+$$;
+revoke all on function calma_trusted_context() from public, anon, authenticated;
+
+create index if not exists money_audit_actor_idx on money_audit (actor, tbl, action, ts desc);
+
+-- حدود الحماية (ممكن تتغيّر من محرر SQL بس - مفيش أي صلاحية للواجهة عليها)
+create table if not exists calma_limits (key text primary key, value integer not null);
+alter table calma_limits enable row level security;
+revoke all on calma_limits from public, anon, authenticated;
+create or replace function calma_limit(p_key text, p_default integer)
+returns integer language sql stable security definer set search_path = public as $$
+  select coalesce((select value from calma_limits where key = p_key), p_default);
+$$;
+revoke all on function calma_limit(text, integer) from public, anon, authenticated;
+
+-- سجل المراجعة: كل حجز جديد بيتسجّل (حتى من غير فلوس) وفيه مين عمله ولمين،
+-- وتعديل اسم/تليفون النزيل بيتسجّل، والمسح بيحفظ الحجز كامل (للتحقيق بعدين).
+create or replace function calma_audit()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare who text; o jsonb; n jsonb; keep text[]; rid text;
+begin
+  select username into who from profiles where id = auth.uid();
+  keep := case TG_TABLE_NAME
+    when 'bookings' then array['amount_paid','status','refund_pending','refund_decision','settled','currency','total_room','price_night','checkin','checkout','room',
+                               'guest_name','phone','code','hotel_id','created_by','left_early','source']
+    when 'staff_cafeteria' then array['amount','paid_amount','consumer_name','currency']
+    when 'profiles' then array['username','role','active']
+    else array['closed','closed_by','date','shift_key','staff_username','total_collections','closing_cash'] end;
+  o := case when TG_OP = 'INSERT' then null
+            when TG_OP = 'DELETE' and TG_TABLE_NAME = 'bookings' then to_jsonb(old) - 'stay_range' - 'occ_range'
+            else (select coalesce(jsonb_object_agg(k, v), '{}') from jsonb_each(to_jsonb(old)) e(k, v) where k = any(keep)) end;
+  n := case when TG_OP = 'DELETE' then null else (select coalesce(jsonb_object_agg(k, v), '{}') from jsonb_each(to_jsonb(new)) e(k, v) where k = any(keep)) end;
+  if TG_OP = 'UPDATE' and o is not distinct from n then return null; end if;
+  if TG_OP = 'INSERT' and TG_TABLE_NAME = 'staff_cafeteria' and coalesce((n ->> 'paid_amount')::numeric, 0) = 0 then return null; end if;
+  rid := case when TG_OP = 'DELETE' then to_jsonb(old) ->> 'id' else to_jsonb(new) ->> 'id' end;
+  insert into money_audit(actor, tbl, row_id, action, old_val, new_val) values (who, TG_TABLE_NAME, rid, lower(TG_OP), o, n);
+  return null;
+end;
+$$;
+
+-- حارس الحجوزات الوهمية (قبل الإضافة/التعديل)
+create or replace function bookings_anti_fake_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  today date := hotel_today();
+  me text; my_role text; recent int;
+  back_days int;
+begin
+  if calma_trusted_context() or is_dev() then return new; end if;
+  select username, role into me, my_role from profiles where id = auth.uid();
+
+  -- اسم النزيل مطلوب دايمًا
+  if char_length(btrim(coalesce(new.guest_name, ''))) = 0 then
+    raise exception 'اسم النزيل مطلوب - مفيش حجز من غير اسم';
+  end if;
+
+  -- مدة الإقامة: سنة بالكتير، والحجز مايبدأش بعد أكتر من سنتين
+  if (TG_OP = 'INSERT' or new.checkout is distinct from old.checkout or new.checkin is distinct from old.checkin) then
+    if new.checkout - new.checkin > 366 then
+      raise exception 'مدة الإقامة أكتر من سنة - ده مش حجز طبيعي';
+    end if;
+    if new.checkin > today + 730 then
+      raise exception 'تاريخ الدخول بعد أكتر من سنتين - ده مش حجز طبيعي';
+    end if;
+  end if;
+
+  if TG_OP = 'INSERT' then
+    -- مفيش حجز بأثر رجعي: الموظف لحد ٧ أيام فاتت (نزيل دخل واتسجّل متأخر)، مدير الحجوزات لحد ٣١ يوم.
+    back_days := case when my_role = 'reservations' then 31 else 7 end;
+    if new.checkin < today - back_days then
+      raise exception 'مينفعش تسجّل حجز دخوله من أكتر من % يوم - الحجوزات القديمة بتتسجّل من المطوّر بس', back_days;
+    end if;
+    -- مفيش "تاريخ مزيّف": حجز جديد مايتسجّلش "خرج" إلا لو خروجه النهارده/امبارح
+    if new.status = 'تم تسجيل الخروج' and new.checkout < today - 1 then
+      raise exception 'مينفعش تسجّل حجز جديد إنه خرج من زمان - ده تاريخ مزيّف';
+    end if;
+    -- معدل الإضافة: ٦٠ حجز في الساعة لكل مستخدم بالكتير (سكريبت إغراق)
+    select count(*) into recent from money_audit
+      where actor is not distinct from me and tbl = 'bookings' and action = 'insert' and ts > now() - interval '1 hour';
+    if recent >= calma_limit('booking_inserts_per_hour', 60) then
+      raise exception 'عدد حجوزات كبير جدًا في ساعة واحدة من نفس الحساب - اتوقف للحماية، كلّم المدير';
+    end if;
+  else
+    -- موظف الشيفت مايعدّلش حجوزات خلصت من أكتر من ٧ أيام (التحصيل عليها من خانة الدفع عادي)
+    if is_staff() and not is_shift_manager() and old.checkout < today - 7 then
+      raise exception 'الحجز ده خلص من أكتر من ٧ أيام - تعديله من مدير الشيفت أو مدير الحجوزات';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists bookings_1_anti_fake_guard on bookings;
+create trigger bookings_1_anti_fake_guard before insert or update on bookings
+  for each row execute function bookings_anti_fake_guard();
+
+-- حارس المسح: الحجز اللي بدأ أو خلص مايتمسحش (يتلغي)، إلا لو اتعمل غلط في آخر ٢٤ ساعة
+create or replace function bookings_delete_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare me text; recent int;
+begin
+  if calma_trusted_context() or is_dev() then return old; end if;
+  if old.checkin <= hotel_today() and old.created_at < now() - interval '24 hours' then
+    raise exception 'الحجز ده بدأ أو خلص - مايتمسحش (المسح بيضيّع أثر النزيل). استخدم حالة "ملغي"';
+  end if;
+  select username into me from profiles where id = auth.uid();
+  select count(*) into recent from money_audit
+    where actor is not distinct from me and tbl = 'bookings' and action = 'delete' and ts > now() - interval '1 hour';
+  if recent >= calma_limit('booking_deletes_per_hour', 10) then
+    raise exception 'مسح حجوزات كتير في ساعة واحدة من نفس الحساب - اتوقف للحماية، كلّم المدير';
+  end if;
+  return old;
+end;
+$$;
+drop trigger if exists bookings_delete_guard on bookings;
+create trigger bookings_delete_guard before delete on bookings
+  for each row execute function bookings_delete_guard();
+
+-- حارس العمليات الجماعية: طلب واحد مايمسحش أكتر من ٣ حجوزات ولا يعدّل أكتر من ٥٠
+create or replace function bookings_bulk_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if calma_trusted_context() or is_dev() then return null; end if;
+  if TG_OP = 'DELETE' then
+    select count(*) into n from old_rows;
+    if n > 3 then raise exception 'مسح % حجز في طلب واحد ممنوع (حماية من التخريب)', n; end if;
+  else
+    select count(*) into n from new_rows;
+    if n > 50 then raise exception 'تعديل % حجز في طلب واحد ممنوع (حماية من التخريب)', n; end if;
+  end if;
+  return null;
+end;
+$$;
+drop trigger if exists bookings_bulk_delete_guard on bookings;
+create trigger bookings_bulk_delete_guard after delete on bookings
+  referencing old table as old_rows for each statement execute function bookings_bulk_guard();
+drop trigger if exists bookings_bulk_update_guard on bookings;
+create trigger bookings_bulk_update_guard after update on bookings
+  referencing new table as new_rows for each statement execute function bookings_bulk_guard();
+
+-- سجل الحركة: مايتغرقش بآلاف السطور الوهمية (اللي بتدفن الحركات الحقيقية وتخفي أثر تلاعب).
+-- الواجهة بتكتب سطر واحد في كل عملية: الحد ٢٠ سطر في الطلب، و٦٠٠ سطر في الساعة لكل مستخدم.
+create index if not exists activity_log_user_ts_idx on activity_log (username, ts desc);
+create or replace function activity_log_flood_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare n int; me text; recent int;
+begin
+  if calma_trusted_context() or is_dev() then return null; end if;
+  select count(*) into n from new_rows;
+  if n > 20 then raise exception 'إضافة % سطر لسجل الحركة في طلب واحد ممنوع', n; end if;
+  select username into me from profiles where id = auth.uid();
+  select count(*) into recent from activity_log where username is not distinct from me and ts > now() - interval '1 hour';
+  if recent > calma_limit('activity_per_hour', 600) then
+    raise exception 'سطور كتير قوي في سجل الحركة في ساعة واحدة من نفس الحساب - اتوقف للحماية';
+  end if;
+  return null;
+end;
+$$;
+drop trigger if exists activity_log_flood_guard on activity_log;
+create trigger activity_log_flood_guard after insert on activity_log
+  referencing new table as new_rows for each statement execute function activity_log_flood_guard();
+
+-- قفل الجلسات: بيمسح كل جلسات الدخول (refresh tokens) لمستخدم - بيتنده من الـ Edge Functions
+-- (service_role) لما الباسورد يتغيّر أو حساب قديم يرجع، وتلقائيًا لما الموظف يتعطّل.
+create or replace function calma_revoke_sessions(p_user uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  begin
+    execute 'delete from auth.refresh_tokens where user_id = $1' using p_user::text;
+  exception when undefined_table or undefined_column or insufficient_privilege then null;
+  end;
+  begin
+    execute 'delete from auth.sessions where user_id = $1' using p_user;
+  exception when undefined_table or undefined_column or insufficient_privilege then null;
+  end;
+end;
+$$;
+revoke all on function calma_revoke_sessions(uuid) from public, anon, authenticated;
+grant execute on function calma_revoke_sessions(uuid) to service_role;
+
+create or replace function profiles_revoke_on_deactivate()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if old.active and not new.active then perform calma_revoke_sessions(new.id); end if;
+  return null;
+end;
+$$;
+drop trigger if exists profiles_revoke_on_deactivate on profiles;
+create trigger profiles_revoke_on_deactivate after update on profiles
+  for each row execute function profiles_revoke_on_deactivate();
+
+
+create or replace function calma_schema_version() returns int language sql immutable as $$ select 72 $$;
 revoke all on function calma_schema_version() from public, anon;
 grant execute on function calma_schema_version() to authenticated;
 -- PostgREST بيحمّل الدوال الجديدة في الـ cache؛ من غير ده ممكن تفضل "مش موجودة" لحد ما الخدمة تتعمل لها restart

@@ -15,6 +15,8 @@ export async function buildTemplate() {
   await c.query("set client_min_messages = warning");
   await c.query(readFileSync(new URL("../supabase/tests/stub_supabase.sql", import.meta.url), "utf8"));
   await c.query(readFileSync(new URL("../supabase/schema.sql", import.meta.url), "utf8"));
+  // المحاكاة بتعمل مئات الحجوزات في ثواني: حدود المعدل (حماية من الإغراق) بتترفع هنا بس
+  await c.query("insert into calma_limits values ('booking_inserts_per_hour', 1000000), ('booking_deletes_per_hour', 1000000), ('activity_per_hour', 1000000) on conflict (key) do update set value = excluded.value");
   await c.end();
 }
 export async function dropTemplate() {

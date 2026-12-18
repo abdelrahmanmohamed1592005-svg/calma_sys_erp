@@ -143,6 +143,9 @@ exception when others then
   return sqlerrm;
 end $$;
 
+-- الاختبارات بتعمل مئات الحجوزات في ثواني: حدود المعدل (حماية من الإغراق) بتترفع هنا بس
+insert into calma_limits values ('booking_inserts_per_hour', 1000000), ('booking_deletes_per_hour', 1000000), ('activity_per_hour', 1000000) on conflict (key) do update set value = excluded.value;
+
 -- ---------------------------------------------------------------- المستخدمين
 insert into auth.users(id, email)
 select gen_random_uuid(), u || '@calma.internal' from unnest(array['gm1', 'res1', 'st1', 'st2', 'acc1']) u;
@@ -386,6 +389,7 @@ select t.eqn('G13 نهاية الشيفت الليلي بعد نهاية الص�
 \ir guests_and_rows.sql
 \ir cafeteria_flows.sql
 \ir move_cafeteria_flows.sql
+\ir anti_fake_flows.sql
 
 create table t.reprice_cases (checkin date, checkout date, new_checkout date, total numeric, price numeric, expected numeric);
 \o

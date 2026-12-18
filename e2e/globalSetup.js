@@ -25,5 +25,7 @@ export default async function globalSetup() {
   await c.query(readFileSync(new URL("../supabase/tests/stub_supabase.sql", import.meta.url), "utf8"));
   await c.query("alter table auth.users add column if not exists password text");
   await c.query(readFileSync(new URL("../supabase/schema.sql", import.meta.url), "utf8"));
+  // الاختبارات بتعمل مئات الحجوزات في ثواني: حدود المعدل (حماية من الإغراق) بتترفع هنا بس
+  await c.query("insert into calma_limits values ('booking_inserts_per_hour', 1000000), ('booking_deletes_per_hour', 1000000), ('activity_per_hour', 1000000) on conflict (key) do update set value = excluded.value");
   await c.end();
 }
