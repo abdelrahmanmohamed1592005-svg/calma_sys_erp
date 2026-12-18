@@ -127,7 +127,10 @@ export function CafeteriaSection({ record, rooms, bookings, onUpdateCafeteria, l
   }
   async function removeEntry(e) {
     return guarded("staff-cafe-del", async () => {
-      if ((Number(e.paidAmount) || 0) > 0) { showToast("الاستهلاك ده عليه سداد متسجّل في اليومية - عدّل مبلغ السداد في تحصيل الكافيتيريا الأول"); return; }
+      const paid = Number(e.paidAmount) || 0;
+      // المطوّر بس يقدر يمسح استهلاك عليه سداد (قرار المالك) - السداد نفسه بيفضل في اليومية (فلوس دخلت فعلاً)
+      if (paid > 0 && profile?.role !== "dev") { showToast("الاستهلاك ده عليه سداد متسجّل في اليومية - عدّل مبلغ السداد في تحصيل الكافيتيريا الأول"); return; }
+      if (paid > 0 && !window.confirm(`الاستهلاك ده عليه ${fmt(paid)} ${e.currency} اتدفعوا ومتسجّلين في كافيتيريا اليومية. المسح هيشيل الاستهلاك بس، والـ ${fmt(paid)} هيفضلوا في اليومية - لو هما كمان غلط عدّلهم من صف الكافيتيريا. تمسح؟`)) return;
       const r = await deleteStaffCafeteriaEntry(e.id);
       if (r.error) { showToast(r.error); return; }
       onLog(`مسح استهلاك كافيتيريا استاف - ${e.consumerName}: ${fmt(e.amount)} ${e.currency}`);
@@ -230,7 +233,7 @@ export function CafeteriaSection({ record, rooms, bookings, onUpdateCafeteria, l
                     {entryEdit?.id === e.id ? (
                       <span style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                         <button className="cx-btn cx-btn-gold" data-testid="staff-cafe-fix-save" style={{ fontSize: 12.5, padding: "3px 8px" }} onClick={() => saveEntry(e)}>حفظ</button>
-                        {!(Number(e.paidAmount) > 0) && <button className="cx-btn cx-btn-outline" data-testid="staff-cafe-fix-delete" style={{ fontSize: 12.5, padding: "3px 8px", color: "var(--rust)" }} onClick={() => removeEntry(e)}>مسح</button>}
+                        {(!(Number(e.paidAmount) > 0) || profile?.role === "dev") && <button className="cx-btn cx-btn-outline" data-testid="staff-cafe-fix-delete" style={{ fontSize: 12.5, padding: "3px 8px", color: "var(--rust)" }} onClick={() => removeEntry(e)}>مسح</button>}
                         <button className="cx-btn cx-btn-outline" style={{ fontSize: 12.5, padding: "3px 8px" }} onClick={() => setEntryEdit(null)}>إلغاء</button>
                       </span>
                     ) : <button className="cx-btn cx-btn-outline" data-testid="staff-cafe-fix" style={{ fontSize: 12.5, padding: "3px 8px" }} onClick={() => setEntryEdit({ id: e.id, description: e.description || "", amount: String(e.amount) })}>تعديل</button>}

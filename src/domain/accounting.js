@@ -262,6 +262,39 @@ export function cashBook(records) {
   return { rows, variance };
 }
 
+/* ٨أ) دفتر عهدة المصاريف (درج لوحده عن الإيراد): لكل شيفت شغال بنظام عهدة المصاريف -
+   استلم من الشيفت اللي قبله + استلم من الإدارة − صرف = الباقي معاه، وبعدين اللي الشيفت اللي بعده استلمه فعلاً.
+   التسليم جوه نفس اليوم بس (الليلي على يوم المسائي): آخر شيفت في اليوم بيرجّع الباقي للإدارة، والصبح بيبدأ من صفر.
+   الفرق (بالسالب = عجز) بيتعلّم باسم الموظفين الاتنين. الشيفتات القديمة (المصاريف من الخزينة) مش هنا.
+   totals: اللي الإدارة سلّمته للعهدة، والمصروف، واللي رجع للإدارة آخر اليوم، واللي لسه في إيد شيفت مفتوح. */
+export function expenseFloatBook(records) {
+  const rows = [];
+  const totals = { received: {}, spent: {}, returned: {}, inHand: {}, shortage: {}, surplus: {} };
+  const sorted = sortRecords(records).filter((r) => r.expenseFloat);
+  sorted.forEach((r, i) => {
+    const t = computeShiftTotals(r);
+    const opening = r.expenseHandover || {}, received = r.expenseReceived || {}, spent = t.totalExpenses || {};
+    const closing = t.expenseClosing || {};
+    const nx = sorted[i + 1];
+    const next = nx && (nx.hotelId ?? 1) === (r.hotelId ?? 1) && nx.date === r.date ? nx : null;
+    const nextOpening = next ? (next.expenseHandover || {}) : null;
+    const diff = {};
+    if (!next) currencyKeysOf(closing).forEach((c) => add(r.closed ? totals.returned : totals.inHand, c, Number(closing[c]) || 0));
+    if (nextOpening) {
+      currencyKeysOf(closing, nextOpening).forEach((c) => {
+        const d = r2((Number(nextOpening[c]) || 0) - (Number(closing[c]) || 0));
+        if (Math.abs(d) > 0.004) { diff[c] = d; add(d < 0 ? totals.shortage : totals.surplus, c, Math.abs(d)); }
+      });
+    }
+    currencyKeysOf(received).forEach((c) => add(totals.received, c, Number(received[c]) || 0));
+    currencyKeysOf(spent).forEach((c) => add(totals.spent, c, Number(spent[c]) || 0));
+    rows.push({ date: r.date, shiftKey: r.shiftKey, shift: shiftLabel(r.shiftKey), staffName: r.staffName, hotelId: r.hotelId ?? 1, closed: !!r.closed,
+      opening, received, spent, closing, nextOpening, nextStaff: next?.staffName || null, diff, returnedToMgmt: !next && r.closed,
+      overdrawn: currencyKeysOf(closing).some((c) => closing[c] < -0.004) });
+  });
+  return { rows, totals };
+}
+
 /* ٨ب) المدفوعات الإلكترونية بتفاصيلها:
    - lines: كل تحصيل غير كاش في اليوميات (فيزا / فودافون كاش / انستاباي / تحويل بنكي ...) بالتفاصيل اللي اتكتبت:
      فيزا = آخر ٤ أرقام الكارت، والتحويلات والمحافظ = اسم المرسل ورقمه. بند من غير تفاصيل متعلّم missing.
@@ -355,6 +388,7 @@ export function describeAuditEvent(e) {
     return { ...base, kind: e.action === "insert" ? "يومية جديدة" : "تعديل يومية", level: "info", text: label };
   }
   if (e.tbl === "staff_cafeteria") return { ...base, kind: "كافيتيريا استاف", level: e.action === "delete" ? "high" : "info", text: `${n.consumer_name || o.consumer_name || ""} · ${num(n.amount ?? o.amount)} ${n.currency || o.currency || ""} · مدفوع ${num(n.paid_amount ?? o.paid_amount)}` };
+  if (e.tbl === "settlement") return { ...base, hotelId: n.hotel_id ?? null, kind: "تسوية أرصدة قديمة", level: "high", text: `${num(n.count)} حجز خرج لحد ${n.before || ""} · ${currencyKeysOf(n.totals || {}).map((c) => `${num(n.totals[c])} ${c}`).join(" + ")} · ${n.note || ""}` };
   if (e.tbl === "profiles") return { ...base, kind: "حسابات المستخدمين", level: "high", text: `${n.username || o.username || ""} · ${o.role || ""}${o.role !== n.role ? " ← " + (n.role || "") : ""}${o.active !== n.active ? (n.active ? " · اتفعّل" : " · اتوقف") : ""}` };
   return { ...base, kind: e.action, level: "info", text: "" };
 }

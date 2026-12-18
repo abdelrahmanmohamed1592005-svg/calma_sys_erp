@@ -622,6 +622,13 @@ test("المطوّر بكل الصلاحيات: بيشتغل على الشيفت
   await page.getByTestId("staff-cafe-fix-delete").click();
   await expect(toast(page)).toContainText("اتمسح الاستهلاك");
   expect((await env.q("select count(*)::int n from staff_cafeteria where description = 'قهوة'"))[0].n).toBe(0);
+  // والمطوّر يمسح كمان استهلاك عليه سداد (السداد بيفضل في اليومية)
+  page.once("dialog", (d) => d.accept());
+  await page.getByTestId("staff-cafe-entry").filter({ hasText: "60" }).first().getByTestId("staff-cafe-fix").click();
+  await page.getByTestId("staff-cafe-fix-delete").click();
+  await expect(toast(page)).toContainText("اتمسح الاستهلاك");
+  expect((await env.q("select count(*)::int n from staff_cafeteria"))[0].n).toBe(0);
+  expect(Number((await env.q("select cafeteria_rows from shift_records"))[0].cafeteria_rows[0].collectionAmt)).toBe(55);
   // عربون في حجز جديد بيدخل نفس الشيفت المفتوح
   await addBooking(page, { room: 610, guest: "Dev Deposit", nights: 1, price: 300, currency: "EGP", paid: 100 });
   const bk = (await env.q("select amount_paid, payment_details from bookings where guest_name = 'Dev Deposit'"))[0];

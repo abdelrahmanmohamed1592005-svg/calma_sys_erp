@@ -42,7 +42,9 @@ describe.skipIf(!enabled)("سجل التدقيق", () => {
         const r2 = await db.tx("res1", (c) => c.query(sql)); expect(r2.ok, sql + " res").toBe(false);
         const r3 = await db.tx("gm1", (c) => c.query(sql)); expect(r3.ok, sql + " gm").toBe(false);
       }
-      expect((await db.tx("gm1", (c) => c.query("select count(*)::int n from money_audit"))).r.rows[0].n).toBeGreaterThan(3);
+      // سجل التدقيق للمطوّر بس (قرار المالك): المدير العام مابيشوفش حاجة
+      expect((await db.tx("gm1", (c) => c.query("select count(*)::int n from money_audit"))).r.rows[0].n).toBe(0);
+      expect((await db.q("select count(*)::int n from money_audit"))[0].n).toBeGreaterThan(3);
     } finally { await db.close(); }
   });
 });

@@ -6143,8 +6143,11 @@ begin
       perform set_config('calma.correct_rpc', '', true);
     end if;
   end loop;
+  -- بتتسجّل في سجل التدقيق بس (المطوّر بس بيشوفه) - مش في سجل الحركة اللي بيشوفه باقي الإدارة
   if p_apply and n > 0 then
-    insert into activity_log(action, hotel_id) values ('تسوية أرصدة قديمة: ' || n || ' حجز خرج لحد ' || p_before || ' - ' || note, p_hotel);
+    insert into money_audit(actor, tbl, row_id, action, old_val, new_val)
+    values ((select username from profiles where id = auth.uid()), 'settlement', p_hotel::text, 'settle', null,
+            jsonb_build_object('count', n, 'before', p_before, 'note', note, 'totals', totals, 'hotel_id', p_hotel));
   end if;
   return jsonb_build_object('count', n, 'totals', totals, 'items', items, 'applied', p_apply);
 end;
@@ -6167,7 +6170,22 @@ begin
 end;
 $$;
 
-create or replace function calma_schema_version() returns int language sql immutable as $$ select 76 $$;
+-- ============================================================================
+-- ٢٦) سجل التدقيق المالي (money_audit) للمطوّر بس (قرار المالك)
+-- ============================================================================
+drop policy if exists "money audit select" on money_audit;
+create policy "money audit select" on money_audit for select using (is_dev());
+-- أي تسوية قديمة اتسجّلت في سجل الحركة قبل نسخة ٧٧: للمطوّر بس
+drop policy if exists "activity select" on activity_log;
+create policy "activity select" on activity_log for select using (
+  (coalesce(action, '') not like 'تسوية أرصدة قديمة%' or is_dev())
+  and (
+    can_view_activity_log()
+    or (is_active_user() and username = (select username from profiles where id = auth.uid()))
+  )
+);
+
+create or replace function calma_schema_version() returns int language sql immutable as $$ select 77 $$;
 revoke all on function calma_schema_version() from public, anon;
 grant execute on function calma_schema_version() to authenticated;
 -- PostgREST بيحمّل الدوال الجديدة في الـ cache؛ من غير ده ممكن تفضل "مش موجودة" لحد ما الخدمة تتعمل لها restart

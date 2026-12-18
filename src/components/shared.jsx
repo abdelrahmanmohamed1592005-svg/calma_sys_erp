@@ -593,7 +593,8 @@ export function MoneyBox({ b }) {
   const cells = [["الإجمالي", fmt(total), null]];
   if (online) cells.push(["مدفوع أونلاين (سعر الغرفة)", fmt(onlineRoomCovered(b)), "var(--sage)"]);
   if (!online || paid > 0 || due > 0) cells.push([online ? "المتحصّل في الفندق" : "المدفوع", fmt(paid), null]);
-  if (Number(b.paymentDetails?.priorPaid) > 0) cells.push([b.paymentDetails.priorPaidNote ? `منها قبل السيستم (${b.paymentDetails.priorPaidNote})` : "منها قبل السيستم", fmt(b.paymentDetails.priorPaid), "var(--muted)"]);
+  // تسوية الأرصدة القديمة (المطوّر) مابتظهرش في تفاصيل الحجز - بتظهر في سجل التدقيق بس
+  if (Number(b.paymentDetails?.priorPaid) > 0 && !String(b.paymentDetails?.priorPaidNote || "").startsWith("تسوية رصيد قديم")) cells.push([b.paymentDetails.priorPaidNote ? `منها قبل السيستم (${b.paymentDetails.priorPaidNote})` : "منها قبل السيستم", fmt(b.paymentDetails.priorPaid), "var(--muted)"]);
   if (Number(b.extras?.visaFee) > 0) cells.push(["منها رسوم فيزا", fmt(b.extras.visaFee), "var(--muted)"]);
   Object.entries(b.fxRates || {}).forEach(([c, v]) => { if (Number(v) > 0) cells.push([`سعر الـ ${c} بالمصري`, `${fmt(Number(v))} ج`, "var(--muted)"]); });
   if (b.status !== "ملغي" && (due > 0 || !online)) cells.push([online ? "المتبقي في الفندق (خدمات/دخول مبكر/تمديد)" : "المتبقي", fmt(due), due > 0 ? "var(--rust)" : "var(--sage)"]);

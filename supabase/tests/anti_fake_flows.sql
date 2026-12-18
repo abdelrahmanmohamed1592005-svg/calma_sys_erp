@@ -98,7 +98,6 @@ select t.eqn('AF14 خدمات الدولار اتقفلت', (select calma_num(ot
 select t.eqn('AF14 والدولار متعلّم priorOther', (select calma_num(payment_details -> 'priorOther' ->> 'USD') from bookings where guest_name = 'AF14'), 10);
 select t.chk('AF14 مفيش متبقي على الحجز', (select booking_hotel_total(b) - b.amount_paid < 0.005 and booking_other_due(b) = '{}'::jsonb from bookings b where guest_name = 'AF14'));
 select t.chk('AF14 مادخلش أي يومية', not exists (select 1 from shift_records, jsonb_array_elements(rows) r where r ->> 'bookingId' = (select id::text from bookings where guest_name = 'AF14')));
-select t.chk('AF14 اتسجّلت في سجل الحركة', exists (select 1 from activity_log where action like 'تسوية أرصدة قديمة:%'));
 select t.pass('AF14 تعديل الحجز من الشاشة', t.dml('res1', $q$update bookings set payment_details = '{"senderName": "", "senderNumber": "", "ref": "", "onlinePaid": false}'::jsonb, notes = 'x' where guest_name = 'AF14'$q$));
 select t.eqn('AF14 تعديل الشاشة مامسحش التسوية', (select calma_num(payment_details -> 'priorOther' ->> 'USD') from bookings where guest_name = 'AF14'), 10);
 
@@ -108,6 +107,22 @@ insert into staff_cafeteria(hotel_id, day, shift_key, consumer_username, consume
 values (1, hotel_today(), 'morning', 'dv1', 'dv1', 'AF15 بيبسي', 5, 'EGP');
 select t.pass('AF15 المطوّر بيمسح استهلاكه هو', t.dml('dv1', $q$delete from staff_cafeteria where description = 'AF15 بيبسي'$q$));
 select t.chk('AF15 الاستهلاك اتمسح', not exists (select 1 from staff_cafeteria where description = 'AF15 بيبسي'));
+
+-- المطوّر يمسح استهلاك عليه سداد كمان
+select set_config('request.jwt.claim.sub', '', false);
+insert into staff_cafeteria(hotel_id, day, shift_key, consumer_username, consumer_name, description, amount, currency, paid_amount)
+values (1, hotel_today(), 'morning', 'dv1', 'dv1', 'AF16 بيبسي', 15, 'EGP', 10);
+select t.pass('AF16 المطوّر بيمسح استهلاك عليه سداد', t.dml('dv1', $q$delete from staff_cafeteria where description = 'AF16 بيبسي'$q$));
+-- سجل التدقيق للمطوّر بس
+select t.eq('AF17 المدير العام مابيشوفش سجل التدقيق', t.try('gm1', $q$do $d$ begin if (select count(*) from money_audit) > 0 then raise exception 'شايف'; end if; end $d$$q$), null);
+select t.eq('AF17 الحسابات ماتشوفش سجل التدقيق', t.try('acc1', $q$do $d$ begin if (select count(*) from money_audit) > 0 then raise exception 'شايف'; end if; end $d$$q$), null);
+select t.reject('AF17 المطوّر بيشوف سجل التدقيق', t.try('dv1', $q$do $d$ begin if (select count(*) from money_audit) > 0 then raise exception 'شايف'; end if; end $d$$q$), 'شايف');
+select t.chk('AF17 التسوية اتسجّلت في سجل التدقيق مش سجل الحركة', exists (select 1 from money_audit where tbl = 'settlement' and actor = 'dv1') and not exists (select 1 from activity_log where action like 'تسوية أرصدة قديمة%'));
+
+select set_config('request.jwt.claim.sub', '', false);
+insert into activity_log(username, action) values ('dv1', 'تسوية أرصدة قديمة: AF18');
+select t.eq('AF18 المدير العام مابيشوفش تسوية قديمة في سجل الحركة', t.try('gm1', $q$do $d$ begin if exists (select 1 from activity_log where action like '%AF18%') then raise exception 'شايف'; end if; end $d$$q$), null);
+select t.reject('AF18 المطوّر بيشوفها', t.try('dv1', $q$do $d$ begin if exists (select 1 from activity_log where action like '%AF18%') then raise exception 'شايف'; end if; end $d$$q$), 'شايف');
 
 -- حدود الحماية نفسها مقفولة على الواجهة
 select t.reject('AF10 المدير العام مايقدرش يغيّر حدود الحماية', t.dml('gm1', $q$update calma_limits set value = 999999$q$), 'permission denied');
