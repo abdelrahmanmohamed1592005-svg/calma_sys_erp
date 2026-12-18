@@ -1,0 +1,63 @@
+-- ======================================================================
+-- AF) الحجوزات الوهمية والتخريب (قسم ٢٢ في schema.sql)
+--     بتتشغّل من money_flows.sql (نفس المستخدمين: gm1 / res1 / st1 / st2 / acc1).
+--     التواريخ بعيدة (+٥٠٠ يوم) عشان ماتتعارضش مع حجوزات الاختبارات التانية.
+-- ======================================================================
+insert into shift_claims(date, shift_key, username, name)
+select hotel_today(), 'night', 'st1', 'st1' where not exists (select 1 from shift_claims where date = hotel_today() and username = 'st1');
+
+-- حجز بتاريخ قديم / تاريخ مزيّف
+select t.reject('AF1 الموظف مايسجّلش حجز دخوله من سنين', t.dml('st1', $q$insert into bookings(room, guest_name, checkin, checkout, total_room) values (601, 'AF1', date '2020-01-01', date '2020-01-05', 100)$q$), 'أكتر من 7 يوم');
+select t.reject('AF1 مدير الحجوزات مايسجّلش حجز دخوله من شهرين', t.dml('res1', $q$insert into bookings(room, guest_name, checkin, checkout, total_room) values (601, 'AF1r', hotel_today() - 60, hotel_today() - 55, 100)$q$), 'أكتر من 31 يوم');
+select t.reject('AF2 حجز جديد "خرج" من أسبوع = تاريخ مزيّف', t.dml('st1', $q$insert into bookings(room, guest_name, checkin, checkout, status) values (601, 'AF2', hotel_today() - 6, hotel_today() - 5, 'تم تسجيل الخروج')$q$), 'تاريخ مزيّف');
+-- غرفة مقفولة للأبد
+select t.reject('AF3 إقامة ٥٠ سنة مرفوضة', t.dml('st1', $q$insert into bookings(room, guest_name, checkin, checkout, total_room) values (601, 'AF3', hotel_today() + 500, hotel_today() + 20000, 100)$q$), 'أكتر من سنة');
+select t.reject('AF3 حجز بعد ١٠ سنين مرفوض', t.dml('res1', $q$insert into bookings(room, guest_name, checkin, checkout, total_room) values (601, 'AF3b', hotel_today() + 3650, hotel_today() + 3651, 100)$q$), 'أكتر من سنتين');
+-- من غير اسم
+select t.reject('AF4 حجز من غير اسم نزيل', t.dml('st1', $q$insert into bookings(room, guest_name, checkin, checkout, total_room) values (601, '   ', hotel_today() + 500, hotel_today() + 501, 100)$q$), 'اسم النزيل');
+-- الحالات الطبيعية لسه شغّالة
+select t.pass('AF5 حجز طبيعي النهارده', t.dml('st1', $q$insert into bookings(room, guest_name, checkin, checkout, total_room, price_night) values (601, 'AF5', hotel_today() + 500, hotel_today() + 502, 200, 100)$q$));
+select t.pass('AF5 حجز تاني طبيعي', t.dml('st1', $q$insert into bookings(room, guest_name, checkin, checkout, total_room, price_night) values (602, 'AF5b', hotel_today() + 497, hotel_today() + 499, 200, 100)$q$));
+select t.reject('AF3 تمديد حجز لسنين مرفوض', t.dml('res1', $q$update bookings set checkout = checkin + 5000 where guest_name = 'AF5'$q$), 'أكتر من سنة');
+select t.reject('AF4 مسح اسم النزيل من حجز', t.dml('res1', $q$update bookings set guest_name = '' where guest_name = 'AF5'$q$), 'اسم النزيل');
+select t.chk('AF5 إنشاء الحجز اتسجّل في سجل المراجعة باسم النزيل والموظف (حتى من غير فلوس)',
+  exists (select 1 from money_audit where tbl = 'bookings' and action = 'insert' and actor = 'st1' and new_val ->> 'guest_name' = 'AF5'));
+
+-- موظف الشيفت مايعدّلش حجوزات خلصت من زمان
+select set_config('request.jwt.claim.sub', '', false);  -- تجهيز بيانات من غير هوية مستخدم
+insert into bookings(room, guest_name, checkin, checkout, total_room, created_at) values (603, 'AF6old', hotel_today() - 40, hotel_today() - 30, 100, now() - interval '40 days');
+select t.reject('AF6 الموظف مايمسحش اسم نزيل حجز خلص من شهر', t.dml('st1', $q$update bookings set guest_name = 'HACKED' where guest_name = 'AF6old'$q$), 'أكتر من ٧ أيام');
+select t.pass('AF6 مدير الحجوزات يعدّله عادي', t.dml('res1', $q$update bookings set notes = 'مراجعة' where guest_name = 'AF6old'$q$));
+select t.pass('AF6 الموظف يعدّل تليفون نزيل حالي', t.dml('st1', $q$update bookings set phone = '0100' where guest_name = 'AF5'$q$));
+select t.chk('AF6 تعديل التليفون بيتسجّل في سجل المراجعة', exists (select 1 from money_audit where tbl = 'bookings' and action = 'update' and actor = 'st1' and new_val ->> 'phone' = '0100'));
+
+-- المسح
+select t.reject('AF7 مدير الحجوزات مايمسحش حجز خلص (بيضيّع أثر النزيل)', t.dml('res1', $q$delete from bookings where guest_name = 'AF6old'$q$), 'مايتمسحش');
+select t.pass('AF7 حجز مستقبلي اتعمل غلط بيتمسح عادي', t.dml('res1', $q$delete from bookings where guest_name = 'AF5b'$q$));
+select t.chk('AF7 المسح حافظ الحجز كامل في سجل المراجعة', exists (select 1 from money_audit where tbl = 'bookings' and action = 'delete' and actor = 'res1' and old_val ->> 'guest_name' = 'AF5b' and old_val ? 'code'));
+select set_config('request.jwt.claim.sub', '', false);  -- تجهيز بيانات من غير هوية مستخدم
+insert into bookings(room, guest_name, checkin, checkout, total_room) select 604 + g, 'AFbulk', hotel_today() + 660, hotel_today() + 661, 10 from generate_series(0, 4) g;
+select t.reject('AF8 مسح ٥ حجوزات في طلب واحد ممنوع', t.dml('res1', $q$delete from bookings where guest_name = 'AFbulk'$q$), 'طلب واحد');
+select t.eqn('AF8 مفيش حاجة اتمسحت', (select count(*) from bookings where guest_name = 'AFbulk'), 5);
+select set_config('request.jwt.claim.sub', '', false);  -- تجهيز بيانات من غير هوية مستخدم
+insert into bookings(room, guest_name, checkin, checkout, total_room) select 601 + (g % 16), 'AFmass', hotel_today() + 900 + (g / 16) * 2, hotel_today() + 901 + (g / 16) * 2, 10 from generate_series(0, 59) g;
+select t.reject('AF8 تعديل ٦٠ حجز في طلب واحد ممنوع', t.dml('res1', $q$update bookings set guest_name = 'x' where guest_name = 'AFmass'$q$), 'طلب واحد');
+select t.eqn('AF8 مفيش اسم اتغيّر', (select count(*) from bookings where guest_name = 'AFmass'), 60);
+
+-- معدل الإغراق (الحد بيتقلّل هنا مؤقتًا)
+update calma_limits set value = 1 where key = 'booking_inserts_per_hour';
+select t.reject('AF9 إغراق حجوزات من نفس الحساب بيتوقف', t.dml('st1', $q$insert into bookings(room, guest_name, checkin, checkout, total_room) values (610, 'AF9', hotel_today() + 680, hotel_today() + 681, 10)$q$), 'ساعة واحدة');
+update calma_limits set value = 1 where key = 'booking_deletes_per_hour';
+select t.reject('AF9 مسح متكرر من نفس الحساب بيتوقف', t.dml('res1', $q$delete from bookings where guest_name = 'AFbulk' and room = 604$q$), 'ساعة واحدة');
+update calma_limits set value = 1000000 where key in ('booking_inserts_per_hour', 'booking_deletes_per_hour');
+
+-- سجل الحركة مايتغرقش
+select t.reject('AF11 ٥٠٠٠ سطر وهمي في سجل الحركة في طلب واحد', t.dml('st1', $q$insert into activity_log(action) select 'x' from generate_series(1, 5000)$q$), 'طلب واحد');
+select t.pass('AF11 سطر عادي في سجل الحركة', t.dml('st1', $q$insert into activity_log(action) values ('عملية عادية')$q$));
+update calma_limits set value = 0 where key = 'activity_per_hour';
+select t.reject('AF11 إغراق سجل الحركة سطر سطر بيتوقف', t.dml('st1', $q$insert into activity_log(action) values ('x')$q$), 'ساعة واحدة');
+update calma_limits set value = 1000000 where key = 'activity_per_hour';
+
+-- حدود الحماية نفسها مقفولة على الواجهة
+select t.reject('AF10 المدير العام مايقدرش يغيّر حدود الحماية', t.dml('gm1', $q$update calma_limits set value = 999999$q$), 'permission denied');
+select t.reject('AF10 محدش من الواجهة يقفل جلسات حد', t.dml('gm1', $q$select calma_revoke_sessions(id) from profiles$q$), 'permission denied');

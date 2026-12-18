@@ -20,7 +20,9 @@ describe.skipIf(!enabled)("سجل التدقيق", () => {
       expect((await db.tx("gm1", (c) => c.query("update profiles set role='accounts' where username='st2'"))).ok).toBe(true);
 
       const rows = await db.q("select actor, tbl, action, old_val, new_val from money_audit order by id");
-      const bk = rows.filter((r) => r.tbl === "bookings");
+      const bk = rows.filter((r) => r.tbl === "bookings" && r.action !== "insert");
+      // إنشاء الحجز نفسه بيتسجّل (حتى من غير فلوس) باسم النزيل - عشان الحجوزات الوهمية تبان
+      expect(rows.some((r) => r.tbl === "bookings" && r.action === "insert" && r.new_val.guest_name === "Audit Guest")).toBe(true);
       expect(bk.some((r) => r.actor === "st1" && r.old_val.amount_paid === 0 && r.new_val.amount_paid === 100)).toBe(true);     // الدفع بهوية الموظف
       expect(bk.some((r) => r.actor === "res1" && r.new_val.status === "ملغي")).toBe(true);
       expect(bk.some((r) => r.new_val.amount_paid === 0 && r.old_val.amount_paid === 100)).toBe(false);                         // مفيش رد فلوس

@@ -65,6 +65,9 @@ Deno.serve(async (req) => {
       password: newPassword,
     });
     if (updateErr) return json({ error: safeServerError("reset-password:updateUser", updateErr) }, 500, corsHeaders);
+    // تغيير الباسورد بيطرد أي جهاز كان داخل بالباسورد القديم (لو الحساب اتسرق، السارق يخرج فورًا)
+    const { error: revokeErr } = await adminClient.rpc("calma_revoke_sessions", { p_user: targetProfile.id });
+    if (revokeErr) return json({ error: safeServerError("reset-password:revokeSessions", revokeErr) }, 500, corsHeaders);
 
     return json({ success: true }, 200, corsHeaders);
   } catch (e) {

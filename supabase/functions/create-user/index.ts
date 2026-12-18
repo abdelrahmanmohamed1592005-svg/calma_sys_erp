@@ -96,34 +96,37 @@ Deno.serve(async (req) => {
         if (weakPassword(authErr)) return json({ error: WEAK_MSG }, 400, corsHeaders);
         return json({ error: safeServerError("create-user:reuseAuth", authErr) }, 500, corsHeaders);
       }
+      // أي جلسة قديمة على الحساب ده (الموظف القديم) بتتقفل قبل ما يرجع شغّال باسم/دور جديد
+      const { error: revokeErr } = await adminClient.rpc("calma_revoke_sessions", { p_user: existing.id });
+      if (revokeErr) return json({ error: safeServerError("create-user:reuseRevoke", revokeErr) }, 500, corsHeaders);
       const { error: upErr } = await adminClient.from("profiles").update({ name: cleanName, role, active: true }).eq("id", existing.id);
       if (upErr) return json({ error: safeServerError("create-user:reuseProfile", upErr) }, 500, corsHeaders);
       return ok(existing.id, true);
     }
 
     // 1) إنشاء حساب الدخول - email_confirm:true عشان يقدر يدخل على طول
-    let userId = "";
-    let createdNow = false;
-    const { data: created, error: createErr } = await adminClient.auth.admin.createUser({ email, password, email_confirm: true });
+    let { data: created, error: createErr } = await adminClient.auth.admin.createUser({ email, password, email_confirm: true });
     if (createErr) {
       if (weakPassword(createErr)) return json({ error: WEAK_MSG }, 400, corsHeaders);
-      // حساب دخول قديم بنفس الاسم من غير ملف موظف (محاولة قديمة ماكملتش، أو موظف اتمسح ملفه): بنستخدمه بدل ما نرفض
+      // حساب دخول قديم بنفس الاسم من غير ملف موظف (محاولة قديمة ماكملتش، أو حد عمله من بره لو التسجيل كان مفتوح):
+      // مابنتبنّاهوش أبدًا (اللي عمله ممكن يكون لسه معاه جلسة شغّالة عليه = سرقة الحساب الجديد) -
+      // بنمسحه بالكامل وبنعمل حساب جديد نضيف.
       const orphan = await findAuthUserByEmail(adminClient, email);
       if (!orphan) return json({ error: safeServerError("create-user:createUser", createErr) }, 500, corsHeaders);
       const { data: owner } = await adminClient.from("profiles").select("username, name").eq("id", orphan).maybeSingle();
       if (owner) {
         return json({ error: `حساب الدخول ده مربوط بالموظف "${owner.name}" (@${owner.username}) - اختار اسم مستخدم تاني` }, 409, corsHeaders);
       }
-      const { error: authErr } = await adminClient.auth.admin.updateUserById(orphan, { password, email_confirm: true });
-      if (authErr) {
-        if (weakPassword(authErr)) return json({ error: WEAK_MSG }, 400, corsHeaders);
-        return json({ error: safeServerError("create-user:adoptAuth", authErr) }, 500, corsHeaders);
+      const { error: delErr } = await adminClient.auth.admin.deleteUser(orphan);
+      if (delErr) return json({ error: safeServerError("create-user:dropOrphan", delErr) }, 500, corsHeaders);
+      ({ data: created, error: createErr } = await adminClient.auth.admin.createUser({ email, password, email_confirm: true }));
+      if (createErr) {
+        if (weakPassword(createErr)) return json({ error: WEAK_MSG }, 400, corsHeaders);
+        return json({ error: safeServerError("create-user:recreateUser", createErr) }, 500, corsHeaders);
       }
-      userId = orphan;
-    } else {
-      userId = created.user?.id || "";
-      createdNow = true;
     }
+    const userId = created?.user?.id || "";
+    const createdNow = true; // الحساب اتعمل دلوقتي - لو ملف الموظف فشل، بيتمسح عشان مايفضلش معلّق
     if (!userId) return json({ error: safeServerError("create-user:noUserId", "createUser returned no id") }, 500, corsHeaders);
 
     // 2) إنشاء صف الـ profile - service_role هنا مش محتاج RLS، بس تحققنا

@@ -17,6 +17,8 @@ try {
   await admin.query(`create database ${SRC}`);
   sqlfile(SRC, "supabase/tests/stub_supabase.sql"); sqlfile(SRC, "supabase/schema.sql");
   const src = new pg.Pool({ connectionString: url(SRC), max: 4, options: "-c timezone=UTC" }); src.on("error", () => {});
+  // التمرين بيعمل مئات الحجوزات في ثواني: حدود المعدل (حماية من الإغراق) بتترفع هنا بس (وبتترجع مع النسخة الاحتياطية)
+  await src.query("insert into calma_limits values ('booking_inserts_per_hour', 1000000), ('booking_deletes_per_hour', 1000000), ('activity_per_hour', 1000000) on conflict (key) do update set value = excluded.value");
   const ids = {};
   for (const [u, r] of [["gm1", "gm"], ["res1", "reservations"], ["st1", "staff"], ["acc1", "accounts"]]) {
     ids[u] = randomUUID();

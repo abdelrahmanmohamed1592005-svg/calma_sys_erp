@@ -15,6 +15,7 @@ psql "$E2E_PG_ADMIN_URL" -qc "drop database if exists $DB with (force)" -c "crea
 U="$BASE/$DB"
 psql "$U" -v ON_ERROR_STOP=1 -q -f supabase/tests/stub_supabase.sql >/dev/null 2>&1
 psql "$U" -v ON_ERROR_STOP=1 -q -f supabase/schema.sql
+psql "$U" -v ON_ERROR_STOP=1 -qc "insert into calma_limits values ('booking_inserts_per_hour', 1000000), ('booking_deletes_per_hour', 1000000), ('activity_per_hour', 1000000) on conflict (key) do update set value = excluded.value"
 psql "$U" -v ON_ERROR_STOP=1 -q <<'SQL'
 create or replace function auth.uid() returns uuid language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''), (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))::uuid $$;
 do $$ begin if not exists (select 1 from pg_roles where rolname='authenticator') then create role authenticator noinherit login password 'pw'; end if; end $$;

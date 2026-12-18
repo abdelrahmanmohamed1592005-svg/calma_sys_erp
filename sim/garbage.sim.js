@@ -43,7 +43,7 @@ describe.skipIf(!enabled)("مدخلات غلط", () => {
   it("نصوص غريبة (علامات اقتباس، SQL، HTML، رموز تحكم، إيموجي) بتتخزن زي ما هي من غير ما تكسر أو تتنفّذ", async () => {
     const nasty = ["O'Brien", `"; drop table bookings; --`, "<script>alert(1)</script>", "نزيل ١٢٣ 😀", "line1\nline2", "back\\slash", "%_like"];
     for (const [i, g] of nasty.entries()) {
-      const r = await insert({ room: 601 + (i % 5), guest_name: g, checkin: `2031-0${(i % 9) + 1}-10` });
+      const r = await insert({ room: 601 + (i % 5), guest_name: g, checkin: `${Number(today.slice(0, 4)) + 1}-0${(i % 9) + 1}-10` });  // سنة جاية (الحجز بعد أكتر من سنتين مرفوض)
       expect(r.ok, `${g}: ${r.err?.message}`).toBe(true);
     }
     const rows = await db.q("select guest_name from bookings order by created_at");
