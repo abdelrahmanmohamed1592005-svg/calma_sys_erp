@@ -78,13 +78,18 @@ select set_config('request.jwt.claim.sub', '', false);
 insert into bookings(hotel_id, room, guest_name, checkin, checkout, total_room, price_night, currency, other_charges, status)
 values (1, 605, 'AF14', date '2001-01-01', date '2001-01-03', 1000, 500, 'EGP', '{"USD": {"cafeteria": 10}}', 'تم تسجيل الخروج');
 update bookings set amount_paid = 300 where guest_name = 'AF14';
+insert into bookings(hotel_id, room, guest_name, checkin, checkout, total_room, price_night, currency, status)
+values (1, 606, 'AF14keep', date '2001-01-05', date '2001-01-06', 400, 400, 'EGP', 'تم تسجيل الخروج'),
+       (1, 607, 'AF14stay', date '2001-01-30', date '2001-02-05', 600, 100, 'EGP', 'تم تسجيل الدخول');
 select t.reject('AF14 موظف الشيفت مايسوّيش أرصدة', t.try('st1', $q$select settle_old_dues(1, date '2001-01-31', 'غلط قديم', true)$q$), 'للمدير العام والحسابات');
 select t.reject('AF14 مدير الحجوزات مايسوّيش أرصدة', t.try('res1', $q$select settle_old_dues(1, date '2001-01-31', 'غلط قديم', true)$q$), 'للمدير العام والحسابات');
 select t.reject('AF14 من غير سبب مرفوضة', t.try('gm1', $q$select settle_old_dues(1, date '2001-01-31', ' ', true)$q$), 'سبب التسوية');
 select t.reject('AF14 تاريخ في المستقبل مرفوض', t.try('acc1', $q$select settle_old_dues(1, hotel_today() + 1, 'غلط قديم', true)$q$), 'النهارده أو قبله');
 select t.pass('AF14 المعاينة بتشتغل', t.try('gm1', $q$select settle_old_dues(1, date '2001-01-31', null, false)$q$));
 select t.eqn('AF14 المعاينة ماغيّرتش حاجة', (select amount_paid from bookings where guest_name = 'AF14'), 300);
-select t.pass('AF14 الحسابات بتسوّي', t.try('acc1', $q$select settle_old_dues(1, date '2001-01-31', 'أرصدة غلط من قبل السيستم', true)$q$));
+select t.pass('AF14 الحسابات بتسوّي (وشالت علامة حجز حقيقي)', t.try('acc1', $q$select settle_old_dues(1, date '2001-01-31', 'أرصدة غلط من قبل السيستم', true, jsonb_build_array((select id from bookings where guest_name = 'AF14keep')))$q$));
+select t.eqn('AF14 الحجز اللي اتشالت علامته فضل عليه متبقيه', (select coalesce(amount_paid, 0) from bookings where guest_name = 'AF14keep'), 0);
+select t.eqn('AF14 النزيل اللي لسه مقيم (خروجه بعد التاريخ) مااتلمسش', (select coalesce(amount_paid, 0) from bookings where guest_name = 'AF14stay'), 0);
 select t.eqn('AF14 المدفوع بقى = الإجمالي', (select amount_paid from bookings where guest_name = 'AF14'), 1000);
 select t.eqn('AF14 المتسوّى متعلّم priorPaid', (select calma_num(payment_details ->> 'priorPaid') from bookings where guest_name = 'AF14'), 700);
 select t.eqn('AF14 خدمات الدولار اتقفلت', (select calma_num(other_paid ->> 'USD') from bookings where guest_name = 'AF14'), 10);

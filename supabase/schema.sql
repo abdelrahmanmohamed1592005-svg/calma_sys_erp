@@ -6095,12 +6095,14 @@ grant execute on function set_booking_prior_paid(uuid, numeric, text, timestampt
 
 -- ============================================================================
 -- ٢٥) تسوية الأرصدة القديمة (بداية على نضيف): المدير العام / الحسابات / المطوّر بس.
---     بتقفل المتبقي على كل حجز (مش ملغي) دخوله لحد تاريخ معيّن في فندق واحد، من غير ما يدخل أي يومية أو خزينة.
+--     بتقفل المتبقي على كل حجز (مش ملغي) إقامته خلصت (تاريخ خروجه لحد تاريخ معيّن) في فندق واحد، من غير ما يدخل أي يومية أو خزينة.
+--     اللي مقيم دلوقتي أو جاي بعدين مابيتلمسش، وأي حجز في p_exclude (المالك شال علامته في المعاينة) بيتساب.
 --     المبلغ بيتكتب على الحجز كـ priorPaid (عملة الحجز) و priorOther (عملات تانية) - نفس المكان اللي فحص التطابق
 --     بيطرحه قبل المقارنة باليومية، ومحمي من التعديل من الشاشة. السبب إجباري، والعملية بتتسجّل في سجل الحركة والتدقيق.
 --     p_apply = false: معاينة بس (مفيش أي تعديل).
 -- ============================================================================
-create or replace function settle_old_dues(p_hotel integer, p_before date, p_note text, p_apply boolean default false)
+drop function if exists settle_old_dues(integer, date, text, boolean);
+create or replace function settle_old_dues(p_hotel integer, p_before date, p_note text, p_apply boolean default false, p_exclude jsonb default '[]'::jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare b bookings%rowtype; d numeric; od jsonb; k text; items jsonb := '[]'::jsonb; n int := 0;
         pd jsonb; op jsonb; po jsonb; totals jsonb := '{}'::jsonb;
@@ -6110,12 +6112,13 @@ begin
   if p_hotel is null or not exists (select 1 from hotels where id = p_hotel) then raise exception 'اختار الفندق'; end if;
   if p_before is null or p_before > hotel_today() then raise exception 'التاريخ لازم يكون النهارده أو قبله'; end if;
   if p_apply and char_length(note) < 3 then raise exception 'اكتب سبب التسوية'; end if;
-  for b in select * from bookings where hotel_id = p_hotel and status <> 'ملغي' and checkin <= p_before order by checkin, room for update loop
+  for b in select * from bookings where hotel_id = p_hotel and status <> 'ملغي' and checkout <= p_before
+             and id::text not in (select jsonb_array_elements_text(case when jsonb_typeof(p_exclude) = 'array' then p_exclude else '[]'::jsonb end)) order by checkout, room for update loop
     d := round(greatest(0, booking_hotel_total(b) - coalesce(b.amount_paid, 0)), 2);
     od := booking_other_due(b);
     if d <= 0.004 and od = '{}'::jsonb then continue; end if;
     n := n + 1;
-    items := items || jsonb_build_object('id', b.id, 'room', b.room, 'guest', b.guest_name, 'checkin', b.checkin, 'currency', b.currency, 'due', d, 'other', od);
+    items := items || jsonb_build_object('id', b.id, 'room', b.room, 'guest', b.guest_name, 'checkin', b.checkin, 'checkout', b.checkout, 'currency', b.currency, 'due', d, 'other', od);
     if d > 0.004 then totals := totals || jsonb_build_object(b.currency, calma_num(totals ->> b.currency) + d); end if;
     for k in select jsonb_object_keys(od) loop totals := totals || jsonb_build_object(k, calma_num(totals ->> k) + calma_num(od ->> k)); end loop;
     if p_apply then
@@ -6141,13 +6144,13 @@ begin
     end if;
   end loop;
   if p_apply and n > 0 then
-    insert into activity_log(action, hotel_id) values ('تسوية أرصدة قديمة: ' || n || ' حجز دخوله لحد ' || p_before || ' - ' || note, p_hotel);
+    insert into activity_log(action, hotel_id) values ('تسوية أرصدة قديمة: ' || n || ' حجز خرج لحد ' || p_before || ' - ' || note, p_hotel);
   end if;
   return jsonb_build_object('count', n, 'totals', totals, 'items', items, 'applied', p_apply);
 end;
 $$;
-revoke all on function settle_old_dues(integer, date, text, boolean) from public, anon;
-grant execute on function settle_old_dues(integer, date, text, boolean) to authenticated;
+revoke all on function settle_old_dues(integer, date, text, boolean, jsonb) from public, anon;
+grant execute on function settle_old_dues(integer, date, text, boolean, jsonb) to authenticated;
 
 -- priorOther (تسوية عملات تانية) محمي زي priorPaid: تعديل الحجز من الشاشة مايمسحوش
 create or replace function keep_prior_paid()

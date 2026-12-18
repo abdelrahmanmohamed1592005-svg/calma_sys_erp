@@ -939,10 +939,12 @@ test("مدير الشيفت بيعدّل ويمسح الكافيتيريا: اس
   await expect(page.getByTestId("cafeteria-row")).toHaveCount(0);
 });
 
-test("تسوية الأرصدة القديمة: المدير العام بيعاين وبيأكّد بسبب - المتبقي بيتقفل من غير يومية، وفحص التطابق بيعدّي", async ({ page, env }) => {
+test("تسوية الأرصدة القديمة (الإقامات اللي خلصت بس، وبيتساب اللي شلت علامته): المدير العام بيعاين وبيأكّد بسبب - المتبقي بيتقفل من غير يومية، وفحص التطابق بيعدّي", async ({ page, env }) => {
   await users(env);
   const old = await env.seedBooking({ room: 604, guest: "Old Debt", start: -20, nights: 2, price: 500, paid: 0, currency: "EGP", status: "تم تسجيل الخروج" });
   const future = await env.seedBooking({ room: 605, guest: "Future Guest", start: 5, nights: 1, price: 300, paid: 0, currency: "EGP" });
+  const inHouse = await env.seedBooking({ room: 606, guest: "In House", start: -2, nights: 5, price: 300, paid: 0, currency: "EGP", status: "تم تسجيل الدخول" });
+  const realOld = await env.seedBooking({ room: 607, guest: "Real Old", start: -15, nights: 1, price: 200, paid: 0, currency: "EGP", status: "تم تسجيل الخروج" });
   await page.goto("/");
   await login(page, "boss");
   await goTab(page, "التقارير");
@@ -953,6 +955,9 @@ test("تسوية الأرصدة القديمة: المدير العام بيعا
   const box = page.getByTestId("settle-old");
   await expect(box).toContainText("Old Debt");
   await expect(box).not.toContainText("Future Guest");                  // حجز جاي مش داخل
+  await expect(box).not.toContainText("In House");                      // نزيل مقيم دلوقتي مش داخل
+  await box.locator("label", { hasText: "Real Old" }).getByTestId("settle-old-item").uncheck();   // المالك شال علامة حجز حقيقي
+  await expect(page.getByTestId("settle-old-count")).toHaveText("1");
   await expect(page.getByTestId("settle-old-apply")).toBeDisabled();    // من غير سبب
   expect(Number((await booking(env, old)).amount_paid)).toBe(0);        // المعاينة ماغيّرتش حاجة
   await page.getByTestId("settle-old-note").fill("أرصدة غلط من قبل السيستم");
@@ -962,6 +967,8 @@ test("تسوية الأرصدة القديمة: المدير العام بيعا
   expect(Number(row.amount_paid)).toBe(1000);
   expect(Number(row.payment_details.priorPaid)).toBe(1000);
   expect(Number((await booking(env, future)).amount_paid)).toBe(0);
+  expect(Number((await booking(env, inHouse)).amount_paid)).toBe(0);
+  expect(Number((await booking(env, realOld)).amount_paid)).toBe(0);
   expect((await env.q("select count(*)::int n from money_audit where tbl = 'bookings' and row_id = $1 and action = 'update'", [old]))[0].n).toBeGreaterThan(0);
   const res = await env.pool.query(readFileSync(new URL("../../supabase/ops/reconcile.sql", import.meta.url), "utf8"));
   const rows = (Array.isArray(res) ? res : [res]).flatMap((r) => r.rows || []);
