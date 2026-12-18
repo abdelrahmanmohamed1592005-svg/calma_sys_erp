@@ -81,13 +81,15 @@ update bookings set amount_paid = 300 where guest_name = 'AF14';
 insert into bookings(hotel_id, room, guest_name, checkin, checkout, total_room, price_night, currency, status)
 values (1, 606, 'AF14keep', date '2001-01-05', date '2001-01-06', 400, 400, 'EGP', 'تم تسجيل الخروج'),
        (1, 607, 'AF14stay', date '2001-01-30', date '2001-02-05', 600, 100, 'EGP', 'تم تسجيل الدخول');
-select t.reject('AF14 موظف الشيفت مايسوّيش أرصدة', t.try('st1', $q$select settle_old_dues(1, date '2001-01-31', 'غلط قديم', true)$q$), 'للمدير العام والحسابات');
-select t.reject('AF14 مدير الحجوزات مايسوّيش أرصدة', t.try('res1', $q$select settle_old_dues(1, date '2001-01-31', 'غلط قديم', true)$q$), 'للمدير العام والحسابات');
-select t.reject('AF14 من غير سبب مرفوضة', t.try('gm1', $q$select settle_old_dues(1, date '2001-01-31', ' ', true)$q$), 'سبب التسوية');
-select t.reject('AF14 تاريخ في المستقبل مرفوض', t.try('acc1', $q$select settle_old_dues(1, hotel_today() + 1, 'غلط قديم', true)$q$), 'النهارده أو قبله');
-select t.pass('AF14 المعاينة بتشتغل', t.try('gm1', $q$select settle_old_dues(1, date '2001-01-31', null, false)$q$));
+select t.reject('AF14 موظف الشيفت مايسوّيش أرصدة', t.try('st1', $q$select settle_old_dues(1, date '2001-01-31', 'غلط قديم', true)$q$), 'المطوّر بس');
+select t.reject('AF14 مدير الحجوزات مايسوّيش أرصدة', t.try('res1', $q$select settle_old_dues(1, date '2001-01-31', 'غلط قديم', true)$q$), 'المطوّر بس');
+select t.reject('AF14 من غير سبب مرفوضة', t.try('dv1', $q$select settle_old_dues(1, date '2001-01-31', ' ', true)$q$), 'سبب التسوية');
+select t.reject('AF14 تاريخ في المستقبل مرفوض', t.try('dv1', $q$select settle_old_dues(1, hotel_today() + 1, 'غلط قديم', true)$q$), 'النهارده أو قبله');
+select t.pass('AF14 المعاينة بتشتغل', t.try('dv1', $q$select settle_old_dues(1, date '2001-01-31', null, false)$q$));
 select t.eqn('AF14 المعاينة ماغيّرتش حاجة', (select amount_paid from bookings where guest_name = 'AF14'), 300);
-select t.pass('AF14 الحسابات بتسوّي (وشالت علامة حجز حقيقي)', t.try('acc1', $q$select settle_old_dues(1, date '2001-01-31', 'أرصدة غلط من قبل السيستم', true, jsonb_build_array((select id from bookings where guest_name = 'AF14keep')))$q$));
+select t.reject('AF14 المدير العام مايسوّيش', t.try('gm1', $q$select settle_old_dues(1, date '2001-01-31', 'غلط قديم', true)$q$), 'المطوّر بس');
+select t.reject('AF14 الحسابات ماتسوّيش', t.try('acc1', $q$select settle_old_dues(1, date '2001-01-31', 'غلط قديم', true)$q$), 'المطوّر بس');
+select t.pass('AF14 المطوّر بيسوّي (وشال علامة حجز حقيقي)', t.try('dv1', $q$select settle_old_dues(1, date '2001-01-31', 'أرصدة غلط من قبل السيستم', true, jsonb_build_array((select id from bookings where guest_name = 'AF14keep')))$q$));
 select t.eqn('AF14 الحجز اللي اتشالت علامته فضل عليه متبقيه', (select coalesce(amount_paid, 0) from bookings where guest_name = 'AF14keep'), 0);
 select t.eqn('AF14 النزيل اللي لسه مقيم (خروجه بعد التاريخ) مااتلمسش', (select coalesce(amount_paid, 0) from bookings where guest_name = 'AF14stay'), 0);
 select t.eqn('AF14 المدفوع بقى = الإجمالي', (select amount_paid from bookings where guest_name = 'AF14'), 1000);
@@ -99,6 +101,13 @@ select t.chk('AF14 مادخلش أي يومية', not exists (select 1 from shif
 select t.chk('AF14 اتسجّلت في سجل الحركة', exists (select 1 from activity_log where action like 'تسوية أرصدة قديمة:%'));
 select t.pass('AF14 تعديل الحجز من الشاشة', t.dml('res1', $q$update bookings set payment_details = '{"senderName": "", "senderNumber": "", "ref": "", "onlinePaid": false}'::jsonb, notes = 'x' where guest_name = 'AF14'$q$));
 select t.eqn('AF14 تعديل الشاشة مامسحش التسوية', (select calma_num(payment_details -> 'priorOther' ->> 'USD') from bookings where guest_name = 'AF14'), 10);
+
+-- المطوّر يمسح استهلاك كافيتيريا مسجّل عليه هو (قرار المالك)
+select set_config('request.jwt.claim.sub', '', false);
+insert into staff_cafeteria(hotel_id, day, shift_key, consumer_username, consumer_name, description, amount, currency)
+values (1, hotel_today(), 'morning', 'dv1', 'dv1', 'AF15 بيبسي', 5, 'EGP');
+select t.pass('AF15 المطوّر بيمسح استهلاكه هو', t.dml('dv1', $q$delete from staff_cafeteria where description = 'AF15 بيبسي'$q$));
+select t.chk('AF15 الاستهلاك اتمسح', not exists (select 1 from staff_cafeteria where description = 'AF15 بيبسي'));
 
 -- حدود الحماية نفسها مقفولة على الواجهة
 select t.reject('AF10 المدير العام مايقدرش يغيّر حدود الحماية', t.dml('gm1', $q$update calma_limits set value = 999999$q$), 'permission denied');

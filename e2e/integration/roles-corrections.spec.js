@@ -939,14 +939,22 @@ test("مدير الشيفت بيعدّل ويمسح الكافيتيريا: اس
   await expect(page.getByTestId("cafeteria-row")).toHaveCount(0);
 });
 
-test("تسوية الأرصدة القديمة (الإقامات اللي خلصت بس، وبيتساب اللي شلت علامته): المدير العام بيعاين وبيأكّد بسبب - المتبقي بيتقفل من غير يومية، وفحص التطابق بيعدّي", async ({ page, env }) => {
+test("تسوية الأرصدة القديمة (المطوّر بس، الإقامات اللي خلصت بس، وبيتساب اللي شلت علامته): بيعاين وبيأكّد بسبب - المتبقي بيتقفل من غير يومية، وفحص التطابق بيعدّي", async ({ page, env }) => {
   await users(env);
   const old = await env.seedBooking({ room: 604, guest: "Old Debt", start: -20, nights: 2, price: 500, paid: 0, currency: "EGP", status: "تم تسجيل الخروج" });
   const future = await env.seedBooking({ room: 605, guest: "Future Guest", start: 5, nights: 1, price: 300, paid: 0, currency: "EGP" });
   const inHouse = await env.seedBooking({ room: 606, guest: "In House", start: -2, nights: 5, price: 300, paid: 0, currency: "EGP", status: "تم تسجيل الدخول" });
   const realOld = await env.seedBooking({ room: 607, guest: "Real Old", start: -15, nights: 1, price: 200, paid: 0, currency: "EGP", status: "تم تسجيل الخروج" });
   await page.goto("/");
-  await login(page, "boss");
+  await login(page, "boss");                                            // المدير العام: مفيش زرار
+  await goTab(page, "التقارير");
+  await page.getByTestId("report-view-accounting").click();
+  await page.getByTestId("acc-tab-ar").click();
+  await expect(page.getByTestId("acc-aging")).toBeVisible();
+  await expect(page.getByTestId("settle-old-open")).toHaveCount(0);
+  expect((await env.api("boss", "POST", "/rest/v1/rpc/settle_old_dues", { p_hotel: 1, p_before: cairoDate(-1), p_note: "x x x", p_apply: true, p_exclude: [] })).status).toBeGreaterThanOrEqual(400);
+  await logout(page);
+  await login(page, "devo");
   await goTab(page, "التقارير");
   await page.getByTestId("report-view-accounting").click();
   await page.getByTestId("acc-tab-ar").click();
