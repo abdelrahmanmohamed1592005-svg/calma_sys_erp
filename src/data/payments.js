@@ -127,3 +127,7 @@ export async function ensureLineRates(booking, lines) {
   }
   return { booking: b };
 }
+
+/* تسوية الأرصدة القديمة (بداية على نضيف): apply = false معاينة بس. انظر قسم ٢٥ في schema.sql */
+export const settleOldDues = ({ hotelId, before, note, apply, exclude = [] }) =>
+  rpc("settle_old_dues", { p_hotel: hotelId, p_before: before, p_note: note || null, p_apply: !!apply, p_exclude: exclude });

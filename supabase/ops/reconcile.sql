@@ -30,7 +30,8 @@ from bookings b
 cross join lateral (select jsonb_object_keys(coalesce(b.other_paid, '{}'::jsonb)) as cur
                     union select p2.cur from per_booking p2 where p2.booking_id = b.id::text and p2.cur <> b.currency) c
 left join per_booking p on p.booking_id = b.id::text and p.cur = c.cur
-where c.cur <> b.currency and coalesce(nullif(b.other_paid ->> c.cur, '')::numeric, 0) <> coalesce(p.led, 0)
+-- تسوية الأرصدة القديمة بعملة تانية (payment_details.priorOther) مش في أي يومية - بتتطرح قبل المقارنة
+where c.cur <> b.currency and coalesce(nullif(b.other_paid ->> c.cur, '')::numeric, 0) - coalesce(nullif(b.payment_details -> 'priorOther' ->> c.cur, '')::numeric, 0) <> coalesce(p.led, 0)
 union all
 select 'خطأ', 'حالة "مدفوع بالكامل" مش مطابقة للمعادلة', b.id::text, format('[%s] %s: settled=%s مدفوع %s من %s', (select name from hotels h where h.id = b.hotel_id), b.guest_name, b.settled, b.amount_paid, booking_hotel_total(b))
 from bookings b
