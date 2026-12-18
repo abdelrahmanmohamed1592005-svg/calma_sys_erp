@@ -152,3 +152,34 @@ describe("audit trail in accountant language", () => {
     expect(describeAuditEvent({ tbl: "bookings", action: "update", old_val: { amount_paid: 0, total_room: 500 }, new_val: { amount_paid: 200, total_room: 500 } }).level).toBe("info");
   });
 });
+
+import { electronicPayments } from "../domain/accounting";
+describe("electronic and online payments with their details", () => {
+  it("lists every non-cash ledger line with sender details and flags missing ones", () => {
+    const records = [rec({ date: "2026-06-01", shiftKey: "morning", rows: [
+      { room: 101, collectionAmt: 500, collectionMethod: "فيزا", collectionCurrency: "EGP", paymentDetails: { senderNumber: "4111111111111234" } },
+      { room: 102, collectionAmt: 300, collectionMethod: "فودافون كاش", collectionCurrency: "EGP", paymentDetails: { senderName: "منى", senderNumber: "01012345678" } },
+      { room: 103, collectionAmt: 200, collectionMethod: "تحويل بنكي / انستاباي", collectionCurrency: "EGP", paymentDetails: {} },
+      { room: 104, collectionAmt: 900, collectionMethod: "كاش", collectionCurrency: "EGP" },
+    ] })];
+    const e = electronicPayments(records, [], "2026-06-01", "2026-06-01");
+    expect(e.lines).toHaveLength(3);
+    expect(e.lines[0].number).toBe("****1234");
+    expect(e.lines[1]).toMatchObject({ name: "منى", number: "01012345678", missing: false });
+    expect(e.lines[2].missing).toBe(true);
+    expect(e.missing).toBe(1);
+    expect(e.byMethod.find((m) => m.method === "فيزا").total.EGP).toBe(500);
+  });
+  it("groups online-paid bookings by platform with the room amount the platform owes", () => {
+    const list = [
+      bk({ checkin: "2026-06-02", checkout: "2026-06-04", totalRoom: 2000, source: "Booking.com", paymentDetails: { onlinePaid: true, ref: "BK-77" } }),
+      bk({ checkin: "2026-06-03", checkout: "2026-06-04", totalRoom: 100, currency: "USD", source: "Expedia", paymentDetails: { onlinePaid: true, onlineRoomAmount: 80 } }),
+      bk({ checkin: "2026-06-03", checkout: "2026-06-04", totalRoom: 999, source: "Booking.com", status: "ملغي", paymentDetails: { onlinePaid: true } }),
+      bk({ checkin: "2026-06-03", checkout: "2026-06-04", totalRoom: 999 }),
+    ];
+    const e = electronicPayments([], list, "2026-06-01", "2026-06-30");
+    expect(e.online).toHaveLength(2);
+    expect(e.online[0]).toMatchObject({ platform: "Booking.com", amount: 2000, ref: "BK-77", nights: 2 });
+    expect(e.byPlatform.find((p) => p.platform === "Expedia").total.USD).toBe(80);
+  });
+});

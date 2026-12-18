@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { Download, ShieldAlert } from "lucide-react";
 import { stackLabels } from "./shared";
 import { fmt, currencyKeysOf } from "../domain/money";
-import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, priorPaidList, expenseLedger, collectionsJournal, cashBook, incomeStatement, toCSV, describeAuditEvent, AGING_BUCKETS, SERVICE_LABELS } from "../domain/accounting";
+import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, priorPaidList, expenseLedger, collectionsJournal, electronicPayments, cashBook, incomeStatement, toCSV, describeAuditEvent, AGING_BUCKETS, SERVICE_LABELS } from "../domain/accounting";
 import { listMoneyAudit, AUDIT_LIMIT } from "../data/audit";
 
 /* التقارير المحاسبية: نفس الفترة والفندق المختارين في شاشة التقارير.
@@ -13,6 +13,7 @@ const TABS = [
   { key: "daily", label: "الإيراد اليومي" },
   { key: "cash", label: "دفتر الخزينة والعهدة" },
   { key: "collections", label: "يومية التحصيلات" },
+  { key: "epay", label: "الفيزا والتحويلات والأونلاين" },
   { key: "expenses", label: "دفتر المصروفات" },
   { key: "ar", label: "مديونيات النزلاء والعرابين" },
   { key: "cancel", label: "الإلغاءات والمرتجعات" },
@@ -71,6 +72,7 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
   const expenses = useMemo(() => expenseLedger(records), [records]);
   const collections = useMemo(() => collectionsJournal(records), [records]);
   const cash = useMemo(() => cashBook(records), [records]);
+  const epay = useMemo(() => electronicPayments(records, bookings, from, to), [records, bookings, from, to]);
   const income = useMemo(() => incomeStatement(revenue, expenses), [revenue, expenses]);
   const aging = useMemo(() => receivablesAging(bookings, to), [bookings, to]);
   const deposits = useMemo(() => advanceDeposits(bookings, to), [bookings, to]);
@@ -169,6 +171,26 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
           cols={[...hcol, { h: "التاريخ", r: (x) => <bdi dir="ltr">{x.date}</bdi>, x: (x) => x.date }, { h: "الشيفت", r: (x) => x.shift }, { h: "الموظف", r: (x) => x.staffName },
             { h: "المكان", r: (x) => x.where }, { h: "البيان", r: (x) => x.desc }, { h: "الوسيلة", r: (x) => x.method }, { h: "العملة", r: (x) => x.currency }, { h: "المبلغ", r: (x) => <A v={x.amount} />, x: (x) => x.amount }]} />
       )}
+
+      {tab === "epay" && (<>
+        <Table title="ملخص حسب وسيلة الدفع" testid="acc-epay-methods" file={`ملخص_الوسائل_${tag}.csv`} rows={epay.byMethod}
+          note="فيزا / فودافون كاش / انستاباي / تحويل بنكي من اليوميات - قارنها بكشف البنك والمحافظ. المبالغ بالسالب = رد فلوس."
+          cols={[{ h: "الوسيلة", r: (x) => x.method }, { h: "عدد العمليات", r: (x) => x.count }, { h: "الإجمالي", r: (x) => <M obj={x.total} />, x: (x) => moneyText(x.total) }]} />
+        <Table title="تفاصيل كل عملية" testid="acc-epay-lines" file={`عمليات_الفيزا_والتحويلات_${tag}.csv`} rows={epay.lines}
+          note={epay.missing ? `⚠ ${epay.missing} عملية من غير تفاصيل (مفيش آخر ٤ أرقام أو اسم/رقم المرسل) - متعلّمة بالأحمر.` : "كل العمليات عليها تفاصيلها."}
+          cols={[...hcol, { h: "التاريخ", r: (x) => <bdi dir="ltr">{x.date}</bdi>, x: (x) => x.date }, { h: "الشيفت", r: (x) => x.shift }, { h: "الموظف", r: (x) => x.staffName },
+            { h: "الوسيلة", r: (x) => x.method }, { h: "المكان", r: (x) => x.where }, { h: "البيان", r: (x) => x.desc },
+            { h: "اسم المرسل", r: (x) => x.name || (x.missing ? <span style={{ color: "var(--rust)" }}>ناقص</span> : "—"), x: (x) => x.name },
+            { h: "رقم الموبايل / آخر ٤ أرقام", r: (x) => (x.number ? <bdi dir="ltr">{x.number}</bdi> : x.missing ? <span style={{ color: "var(--rust)" }}>ناقص</span> : "—"), x: (x) => x.number },
+            { h: "رقم العملية", r: (x) => x.ref || "—", x: (x) => x.ref }, { h: "العملة", r: (x) => x.currency }, { h: "المبلغ", r: (x) => <A v={x.amount} />, x: (x) => x.amount }]} />
+        <Table title="الحجوزات المدفوعة أونلاين - ملخص حسب المنصة" testid="acc-online-platforms" file={`الأونلاين_حسب_المنصة_${tag}.csv`} rows={epay.byPlatform}
+          note="سعر الغرفة اللي النزيل دفعه للمنصة (تاريخ الدخول في الفترة) - المفروض يتحوّل للفندق بعد العمولة. الخدمات اللي اتحصّلت في الفندق مش هنا (موجودة في اليوميات)."
+          cols={[{ h: "المنصة", r: (x) => x.platform }, { h: "عدد الحجوزات", r: (x) => x.count }, { h: "الليالي", r: (x) => x.nights }, { h: "المبلغ", r: (x) => <M obj={x.total} />, x: (x) => moneyText(x.total) }]} />
+        <Table title="تفاصيل الحجوزات المدفوعة أونلاين" testid="acc-online-bookings" file={`الحجوزات_الأونلاين_${tag}.csv`} rows={epay.online}
+          cols={[...hcol, { h: "رقم الحجز", r: (x) => x.code }, { h: "النزيل", r: (x) => x.guestName }, { h: "الغرفة", r: (x) => x.room }, { h: "المنصة", r: (x) => x.platform },
+            { h: "دخول", r: (x) => <bdi dir="ltr">{x.checkin}</bdi>, x: (x) => x.checkin }, { h: "خروج", r: (x) => <bdi dir="ltr">{x.checkout}</bdi>, x: (x) => x.checkout }, { h: "ليالي", r: (x) => x.nights },
+            { h: "رقم الحجز على المنصة", r: (x) => x.ref || "—", x: (x) => x.ref }, { h: "الحالة", r: (x) => x.status }, { h: "العملة", r: (x) => x.currency }, { h: "المبلغ", r: (x) => <b><A v={x.amount} /></b>, x: (x) => x.amount }]} />
+      </>)}
 
       {tab === "expenses" && (
         <Table title="دفتر المصروفات التفصيلي" testid="acc-expenses" file={`دفتر_المصروفات_${tag}.csv`} rows={expenses.items}
