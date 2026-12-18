@@ -6094,7 +6094,7 @@ revoke all on function set_booking_prior_paid(uuid, numeric, text, timestamptz) 
 grant execute on function set_booking_prior_paid(uuid, numeric, text, timestamptz) to authenticated;
 
 -- ============================================================================
--- ٢٥) تسوية الأرصدة القديمة (بداية على نضيف): المدير العام / الحسابات / المطوّر بس.
+-- ٢٥) تسوية الأرصدة القديمة (بداية على نضيف): المطوّر بس (قرار المالك).
 --     بتقفل المتبقي على كل حجز (مش ملغي) إقامته خلصت (تاريخ خروجه لحد تاريخ معيّن) في فندق واحد، من غير ما يدخل أي يومية أو خزينة.
 --     اللي مقيم دلوقتي أو جاي بعدين مابيتلمسش، وأي حجز في p_exclude (المالك شال علامته في المعاينة) بيتساب.
 --     المبلغ بيتكتب على الحجز كـ priorPaid (عملة الحجز) و priorOther (عملات تانية) - نفس المكان اللي فحص التطابق
@@ -6108,7 +6108,7 @@ declare b bookings%rowtype; d numeric; od jsonb; k text; items jsonb := '[]'::js
         pd jsonb; op jsonb; po jsonb; totals jsonb := '{}'::jsonb;
         note text := btrim(left(regexp_replace(coalesce(p_note, ''), '[[:cntrl:]]', ' ', 'g'), 200));
 begin
-  if not can_manage_financials() then raise exception 'تسوية الأرصدة القديمة للمدير العام والحسابات بس'; end if;
+  if not is_dev() then raise exception 'تسوية الأرصدة القديمة من صلاحية المطوّر بس'; end if;
   if p_hotel is null or not exists (select 1 from hotels where id = p_hotel) then raise exception 'اختار الفندق'; end if;
   if p_before is null or p_before > hotel_today() then raise exception 'التاريخ لازم يكون النهارده أو قبله'; end if;
   if p_apply and char_length(note) < 3 then raise exception 'اكتب سبب التسوية'; end if;
@@ -6167,7 +6167,7 @@ begin
 end;
 $$;
 
-create or replace function calma_schema_version() returns int language sql immutable as $$ select 75 $$;
+create or replace function calma_schema_version() returns int language sql immutable as $$ select 76 $$;
 revoke all on function calma_schema_version() from public, anon;
 grant execute on function calma_schema_version() to authenticated;
 -- PostgREST بيحمّل الدوال الجديدة في الـ cache؛ من غير ده ممكن تفضل "مش موجودة" لحد ما الخدمة تتعمل لها restart
