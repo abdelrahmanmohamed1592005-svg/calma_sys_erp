@@ -69,8 +69,7 @@ test.describe("الفيزا: كل دفعة بوسيلتها وتفاصيلها",
     await expect(tbl).toContainText("فيزا");
     expect(digits(await tbl.innerText())).toContain("150USD");
     // كاش في التقرير = صفر (الفيزا مش داخلة فيه)
-    const cashRow = page.locator("table.cx-table tr", { hasText: /^كاش/ }).first();
-    expect(digits(await cashRow.innerText())).not.toContain("150");
+    for (const t of await page.locator("table.cx-table tr", { hasText: /^كاش/ }).allInnerTexts()) expect(digits(t)).not.toContain("150");
   });
 
   test("دفعات بوسائل مختلفة على نفس الحجز (كاش + فيزا + فودافون): كل دفعة في صف وسيلتها، ومفيش لخبطة", async ({ page, env }) => {

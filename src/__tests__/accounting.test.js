@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, priorPaidList, expenseLedger, collectionsJournal, cashBook, incomeStatement, toCSV } from "../domain/accounting";
+import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, expenseLedger, collectionsJournal, cashBook, incomeStatement, toCSV } from "../domain/accounting";
 
 const bk = (o) => ({ id: o.id || Math.random().toString(36), currency: "EGP", status: "مؤكد", source: "مباشر", totalRoom: 0, amountPaid: 0, extras: {}, paymentDetails: {}, ...o });
 
@@ -71,7 +71,7 @@ describe("receivables aging and deposits", () => {
   });
 });
 
-describe("cancellations, refunds and prior-paid", () => {
+describe("cancellations and refunds", () => {
   const at = new Date("2026-04-10T12:00:00").getTime();
   const list = [
     bk({ id: "k", status: "ملغي", checkin: "2026-04-05", checkout: "2026-04-07", totalRoom: 1000, amountPaid: 300 }),
@@ -86,11 +86,6 @@ describe("cancellations, refunds and prior-paid", () => {
     expect(c.sums.pending.EGP).toBe(400);
     expect(c.sums.refunded.EGP).toBe(250);
     expect(c.sums.lostRevenue.EGP).toBe(2000);
-  });
-  it("lists prior-paid amounts for review", () => {
-    const p = priorPaidList(list, "2026-04-01", "2026-04-30");
-    expect(p.total.EGP).toBe(500);
-    expect(p.items[0].note).toBe("إيصال 12");
   });
 });
 

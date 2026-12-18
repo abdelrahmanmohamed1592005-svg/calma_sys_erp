@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { Download, ShieldAlert } from "lucide-react";
 import { stackLabels } from "./shared";
 import { fmt, currencyKeysOf } from "../domain/money";
-import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, priorPaidList, expenseLedger, collectionsJournal, electronicPayments, cashBook, incomeStatement, toCSV, describeAuditEvent, AGING_BUCKETS, SERVICE_LABELS } from "../domain/accounting";
+import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, expenseLedger, collectionsJournal, electronicPayments, cashBook, incomeStatement, toCSV, describeAuditEvent, AGING_BUCKETS, SERVICE_LABELS } from "../domain/accounting";
 import { listMoneyAudit, AUDIT_LIMIT } from "../data/audit";
 
 /* التقارير المحاسبية: نفس الفترة والفندق المختارين في شاشة التقارير.
@@ -16,7 +16,6 @@ const TABS = [
   { key: "epay", label: "الفيزا والتحويلات والأونلاين" },
   { key: "expenses", label: "دفتر المصروفات" },
   { key: "ar", label: "مديونيات النزلاء والعرابين" },
-  { key: "cancel", label: "الإلغاءات والمرتجعات" },
   { key: "audit", label: "سجل التدقيق" },
 ];
 
@@ -77,7 +76,6 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
   const aging = useMemo(() => receivablesAging(bookings, to), [bookings, to]);
   const deposits = useMemo(() => advanceDeposits(bookings, to), [bookings, to]);
   const cancels = useMemo(() => cancellationsAndRefunds(bookings, from, to), [bookings, from, to]);
-  const prior = useMemo(() => priorPaidList(bookings, from, to), [bookings, from, to]);
 
   const [audit, setAudit] = useState(null);
   const [auditErr, setAuditErr] = useState(false);
@@ -212,22 +210,6 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
           note={`الإجمالي: ${moneyText(deposits.total)} - فلوس اتحصّلت لسه ماقابلهاش إقامة (لو اتلغى الحجز ممكن تترد).`}
           cols={[...hcol, { h: "رقم الحجز", r: (x) => x.code }, { h: "النزيل", r: (x) => x.guestName }, { h: "الغرفة", r: (x) => x.room }, { h: "دخول", r: (x) => <bdi dir="ltr">{x.checkin}</bdi>, x: (x) => x.checkin },
             { h: "إجمالي الحجز", r: (x) => <A v={x.grandTotal} c={x.currency} />, x: (x) => x.grandTotal }, { h: "المدفوع مقدمًا", r: (x) => <b><A v={x.paid} c={x.currency} /></b>, x: (x) => x.paid }, { h: "العملة", r: (x) => x.currency }, { h: "الوسيلة", r: (x) => (x.online ? "أونلاين" : x.method || "") }]} />
-      </>)}
-
-      {tab === "cancel" && (<>
-        <div className="cx-card" style={{ padding: 12, marginBottom: 14, fontSize: 13 }}>
-          قيمة الحجوزات الملغية: <b><MI obj={cancels.sums.lostRevenue} /></b> · فلوس فضلت في الفندق: <b><MI obj={cancels.sums.kept} /></b> · رد معلّق: <b style={{ color: "var(--rust)" }}><MI obj={cancels.sums.pending} /></b> · اترد فعلاً في الفترة: <b><MI obj={cancels.sums.refunded} /></b>
-        </div>
-        <Table title="الحجوزات الملغية (تاريخ الدخول في الفترة)" testid="acc-cancelled" file={`الإلغاءات_${tag}.csv`} rows={cancels.cancelled}
-          cols={[...hcol, { h: "رقم الحجز", r: (x) => x.code }, { h: "النزيل", r: (x) => x.guestName }, { h: "الغرفة", r: (x) => x.room }, { h: "المصدر", r: (x) => x.source }, { h: "دخول", r: (x) => <bdi dir="ltr">{x.checkin}</bdi>, x: (x) => x.checkin },
-            { h: "قيمة الحجز", r: (x) => <A v={x.value} c={x.currency} />, x: (x) => x.value }, { h: "المدفوع", r: (x) => <A v={x.paid} />, x: (x) => x.paid }, { h: "فضل في الفندق", r: (x) => <A v={x.kept} />, x: (x) => x.kept }, { h: "رد معلّق", r: (x) => <A v={x.pending} />, x: (x) => x.pending }, { h: "العملة", r: (x) => x.currency }]} />
-        <Table title="فلوس اترد للنزلاء في الفترة" testid="acc-refunds" file={`المرتجعات_${tag}.csv`} rows={cancels.refunds}
-          cols={[...hcol, { h: "رقم الحجز", r: (x) => x.code }, { h: "النزيل", r: (x) => x.guestName }, { h: "الغرفة", r: (x) => x.room }, { h: "المبلغ", r: (x) => <A v={x.amount} c={x.currency} />, x: (x) => x.amount }, { h: "العملة", r: (x) => x.currency },
-            { h: "بواسطة", r: (x) => x.by || "" }, { h: "الوقت", r: (x) => <bdi dir="ltr">{new Date(x.at).toLocaleString("en-GB")}</bdi>, x: (x) => new Date(x.at).toISOString() }]} />
-        <Table title="مدفوع قبل السيستم (لازم يتراجع بالإيصالات)" testid="acc-prior-paid" file={`مدفوع_قبل_السيستم_${tag}.csv`} rows={prior.items}
-          note={`الإجمالي: ${moneyText(prior.total)} - مبالغ اتسجلت على حجوزات إنها اتدفعت قبل السيستم، ومادخلتش أي يومية.`}
-          cols={[...hcol, { h: "رقم الحجز", r: (x) => x.code }, { h: "النزيل", r: (x) => x.guestName }, { h: "الغرفة", r: (x) => x.room }, { h: "دخول", r: (x) => <bdi dir="ltr">{x.checkin}</bdi>, x: (x) => x.checkin },
-            { h: "المبلغ", r: (x) => <b><A v={x.amount} c={x.currency} /></b>, x: (x) => x.amount }, { h: "العملة", r: (x) => x.currency }, { h: "ملاحظة", r: (x) => x.note }, { h: "سجّله", r: (x) => x.createdBy || "" }]} />
       </>)}
 
       {tab === "audit" && canAudit && (<>

@@ -195,23 +195,6 @@ export function cancellationsAndRefunds(bookings, from, to) {
   return { cancelled, refunds, sums };
 }
 
-/* ٦) "مدفوع قبل السيستم": فلوس اتسجّلت على حجز من غير ما تعدّي على اليومية - لازم المحاسب يراجعها بإيصالاتها. */
-export function priorPaidList(bookings, from, to) {
-  const total = {};
-  const items = [];
-  const fromMs = new Date(from + "T00:00:00").getTime(), toMs = new Date(addDays(to, 1) + "T00:00:00").getTime();
-  (bookings || []).forEach((b) => {
-    const amt = Number(b.paymentDetails?.priorPaid) || 0;
-    if (amt <= 0) return;
-    const created = Number(b.createdAt) || 0;
-    const inRange = (b.checkin >= from && b.checkin <= to) || (created >= fromMs && created < toMs);
-    if (!inRange) return;
-    add(total, curOf(b), amt);
-    items.push({ id: b.id, code: b.code, room: b.room, guestName: b.guestName, checkin: b.checkin, currency: curOf(b), amount: amt, note: b.paymentDetails?.priorPaidNote || "", createdBy: b.createdBy, createdAt: created, status: b.status, hotelId: b.hotelId });
-  });
-  return { total, items };
-}
-
 const sortRecords = (records) => (records || []).slice().sort((a, b) =>
   (a.hotelId ?? 1) - (b.hotelId ?? 1) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) || (SHIFT_ORDER[a.shiftKey] ?? 9) - (SHIFT_ORDER[b.shiftKey] ?? 9));
 

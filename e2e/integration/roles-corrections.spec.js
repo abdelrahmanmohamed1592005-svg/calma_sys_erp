@@ -1,4 +1,4 @@
-// مدير الشيفت + حساب المطوّر المخفي + تصحيح يومية قديمة (والمدفوع والعهدة بيتحدّثوا لوحدهم) + مدفوع قبل السيستم
+// مدير الشيفت + حساب المطوّر المخفي + تصحيح يومية قديمة (والمدفوع والعهدة بيتحدّثوا لوحدهم) + إلغاء مدفوع قبل السيستم
 // + التقرير بيحسب عهدة الفيزا المكتوبة بالإيد + كروت تحصيل اليوم مفصّلة.
 import { test, expect } from "../fixtures";
 import { login, logout, goTab, toast, addBooking, claimShift, openRoom, cairoDate, field, shiftDay, myShiftKey, SHIFT_LABEL, digits, openPaySections } from "../ui";
@@ -377,52 +377,22 @@ test("فورم الحجز: خانة سعر العملة بالمصري بتتح�
   await expect.poll(async () => (await env.q("select fx_rates from bookings where id = $1", [b]))[0].fx_rates).toEqual({ USD: 51.5 });
 });
 
-test("مدفوع قبل السيستم: بيتحسب في المدفوع والمتبقي من غير ما يدخل أي يومية، وفحص التطابق بيعدّي", async ({ page, env }) => {
+test("مدفوع قبل السيستم اتلغى: مفيش خانة في الفورم والسيرفر بيرفض لكل الأدوار", async ({ page, env }) => {
   await users(env);
   const b = await env.seedBooking({ room: 603, guest: "Paper Guest", start: -1, nights: 3, price: 400, paid: 0, currency: "EGP" });
   await page.goto("/");
-  await login(page, "ahmed");
-  await claimShift(page);
-  await goTab(page, "الحجوزات");
-  await expect(page.getByTestId("prior-paid-open")).toHaveCount(0);  // مفيش زرار على الكارت - بيتكتب من فورم الحجز
-  // موظف الشيفت مايعدّلوش على حجز موجود (بيكتبه مع الحجز الجديد بس) - لا في الفورم ولا من القاعدة
-  await page.getByTestId("edit-price").first().click();
-  await expect(page.getByTestId("new-prior-amount")).toHaveCount(0);
-  await env.qRaw(`set session_replication_role = replica; update bookings set created_at = now() - interval '2 hours' where id = '${b}'; set session_replication_role = origin;`);   // حجز قديم (مش لسه متعمل)
-  const staffTry = await env.api("ahmed", "POST", "/rest/v1/rpc/set_booking_prior_paid", { p_booking: b, p_amount: 100, p_note: null, p_expected: null });
-  expect(staffTry.status).toBeGreaterThanOrEqual(400);
-  expect(JSON.stringify(staffTry.body)).toContain("مدير الشيفت");
-  // مدير الشيفت هو اللي بيعدّله (بياخد نفس الشيفت بدل الموظف)
-  await env.qRaw("delete from shift_records; delete from shift_claims;");
-  await logout(page);
   await login(page, "mona");
   await claimShift(page);
   await goTab(page, "الحجوزات");
   await page.getByTestId("edit-price").first().click();
   await openPaySections(page);
-  await page.getByTestId("new-prior-amount").fill("700");
-  await page.getByTestId("new-prior-note").fill("دفع كاش يوم 10/11");
-  await page.getByRole("button", { name: /حفظ الحجز/ }).click();
-  await expect(toast(page)).toContainText("مدفوع قبل السيستم");
-  const row = await booking(env, b);
-  expect(Number(row.amount_paid)).toBe(700);
-  expect(Number(row.payment_details.priorPaid)).toBe(700);
-  expect(row.payment_details.priorPaidNote).toBe("دفع كاش يوم 10/11");
-  expect((await env.q("select count(*)::int n from shift_records, jsonb_array_elements(rows) r where calma_num(r ->> 'collectionAmt') <> 0 or coalesce(r ->> 'bookingId', '') <> ''"))[0].n).toBe(0);   // مادخلش أي يومية
-  await expect(page.getByText("منها قبل السيستم").first()).toBeVisible();
-  // تعديل الحجز من الـ API مايمسحش المبلغ ده
-  await env.seedUser("rawan", "reservations", "روان");
-  await env.api("rawan", "PATCH", `/rest/v1/bookings?id=eq.${b}`, { payment_details: { senderName: "", senderNumber: "", ref: "", onlinePaid: false }, notes: "x" });
-  expect(Number((await booking(env, b)).payment_details.priorPaid)).toBe(700);
-  // أكتر من المطلوب بيترفض
-  const over = await env.api("devo", "POST", "/rest/v1/rpc/set_booking_prior_paid", { p_booking: b, p_amount: 5000, p_note: null, p_expected: null });
-  expect(over.status).toBeGreaterThanOrEqual(400);
-  // المدير العام (عرض فقط) مايسجّلوش
-  expect((await env.api("boss", "POST", "/rest/v1/rpc/set_booking_prior_paid", { p_booking: b, p_amount: 100, p_note: null, p_expected: null })).status).toBeGreaterThanOrEqual(400);
-  // فحص التطابق: مفيش "خطأ" بسبب المبلغ ده
-  const res = await env.pool.query(readFileSync(new URL("../../supabase/ops/reconcile.sql", import.meta.url), "utf8"));
-  const rows = (Array.isArray(res) ? res : [res]).flatMap((r) => r.rows || []);
-  expect(rows.filter((r) => r.level === "خطأ")).toEqual([]);
+  await expect(page.getByTestId("new-prior-amount")).toHaveCount(0);
+  for (const who of ["ahmed", "mona", "devo", "boss"]) {
+    const r = await env.api(who, "POST", "/rest/v1/rpc/set_booking_prior_paid", { p_booking: b, p_amount: 100, p_note: null, p_expected: null });
+    expect(r.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(r.body)).toContain("اتلغى");
+  }
+  expect(Number((await booking(env, b)).amount_paid)).toBe(0);
 });
 
 test("التقرير بيحسب عهدة الفيزا المكتوبة بالإيد، وكروت تحصيل اليوم مفصّلة بالوسيلة وكل عملة في سطر", async ({ page, env }) => {
@@ -446,10 +416,8 @@ test("التقرير بيحسب عهدة الفيزا المكتوبة بالإ�
   if (process.env.OWNER_REPORT_OUT) await page.locator(".cx-kpi").first().locator("xpath=..").screenshot({ path: `${process.env.OWNER_REPORT_OUT}/kpi.png` });
 
   await goTab(page, "التقارير");
-  const visa = page.getByTestId("balances-table").locator("tbody tr", { hasText: "فيزا" }).first();
-  await expect(visa).toBeVisible();
-  const cells = (await visa.locator("td").allInnerTexts()).map((t) => t.trim());
-  expect(cells).toEqual(["فيزا", "EGP", "0", "1,200", "—", "1,700"]);       // الإجمالي = رصيد آخر شيفت بالعهدة اللي اتكتبت
+  await expect(page.getByText("إجمالي التحصيل").first()).toBeVisible();
+  await expect(page.getByTestId("balances-table")).toHaveCount(0);           // جدول متابعة العهدة اتشال من التقرير (طلب المالك)
 });
 
 test("المطوّر يمسح حجز اتضاف بالغلط نهائيًا: تحصيله بيتشال من اليومية المقفولة والعهدة بتتظبط، والحجز بيختفي", async ({ page, env }) => {
@@ -547,24 +515,22 @@ test("رسوم الفيزا: الموظف بيكتب الرسم مع الدفع�
   expect((await visaBox.innerText()).replace(/[⁦-⁩]/g, "")).toBe("2,060 EGP");
 });
 
-test("حجز جديد: الموظف بيكتب مدفوع قبل السيستم ورسوم الفيزا مع العربون من فورم الحجز نفسه", async ({ page, env }) => {
+test("حجز جديد: الموظف بيكتب رسوم الفيزا مع العربون من فورم الحجز نفسه (ومفيش خانة مدفوع قبل السيستم)", async ({ page, env }) => {
   await users(env);
   await env.seedShift("ahmed", {});
   await page.goto("/");
   await login(page, "ahmed");
-  await addBooking(page, { room: 607, guest: "Form Guest", nights: 2, price: 1000, currency: "EGP", paid: 500, method: "فيزا", last4: "1234", visaFee: 25, prior: 800, priorNote: "حوّل قبل السيستم", expectSaved: false });
+  await addBooking(page, { room: 607, guest: "Form Guest", nights: 2, price: 1000, currency: "EGP", paid: 500, method: "فيزا", last4: "1234", visaFee: 25, expectSaved: false });
   await expect(toast(page)).toContainText("رسوم فيزا 25");
-  await expect(toast(page)).toContainText("مدفوع قبل السيستم");
   const row = (await env.q("select amount_paid, extras, payment_details from bookings where guest_name = 'Form Guest'"))[0];
-  expect(Number(row.amount_paid)).toBe(1325);                         // 500 عربون + 25 رسوم + 800 قبل السيستم
+  expect(Number(row.amount_paid)).toBe(525);                          // 500 عربون + 25 رسوم
   expect(Number(row.extras.visaFee)).toBe(25);
-  expect(Number(row.payment_details.priorPaid)).toBe(800);
-  expect(row.payment_details.priorPaidNote).toBe("حوّل قبل السيستم");
-  // اليومية فيها العربون والرسوم بس - الـ 800 مادخلتش الخزينة
+  expect(row.payment_details.priorPaid).toBeUndefined();
+  // اليومية فيها العربون والرسوم
   const rows = (await env.q("select rows from shift_records"))[0].rows.filter((r) => r.bookingId);
   expect(rows.map((r) => Number(r.collectionAmt)).sort((a, b) => a - b)).toEqual([25, 500]);
   await expect(page.getByText("منها رسوم فيزا").first()).toBeVisible();
-  await expect(page.getByText("منها قبل السيستم").first()).toBeVisible();
+  await expect(page.getByTestId("new-prior-amount")).toHaveCount(0);
 });
 
 test("المطوّر يغيّر عملة حجز ليه تحصيل في يومية مقفولة: العملة بتتغيّر في اليومية وأرقامها والعهدة اللي بعدها بيتحسبوا", async ({ page, env }) => {
@@ -657,9 +623,9 @@ test("المطوّر بكل الصلاحيات: بيشتغل على الشيفت
   await expect(toast(page)).toContainText("اتمسح الاستهلاك");
   expect((await env.q("select count(*)::int n from staff_cafeteria where description = 'قهوة'"))[0].n).toBe(0);
   // عربون في حجز جديد بيدخل نفس الشيفت المفتوح
-  await addBooking(page, { room: 610, guest: "Dev Deposit", nights: 1, price: 300, currency: "EGP", paid: 100, prior: 50 });
+  await addBooking(page, { room: 610, guest: "Dev Deposit", nights: 1, price: 300, currency: "EGP", paid: 100 });
   const bk = (await env.q("select amount_paid, payment_details from bookings where guest_name = 'Dev Deposit'"))[0];
-  expect(Number(bk.amount_paid)).toBe(150);
+  expect(Number(bk.amount_paid)).toBe(100);
   expect((await env.q("select rows from shift_records"))[0].rows.filter((r) => r.bookingId).map((r) => Number(r.collectionAmt))).toEqual([100]);
   // إقفال الشيفت المفتوح
   await goTab(page, "اليومية");
