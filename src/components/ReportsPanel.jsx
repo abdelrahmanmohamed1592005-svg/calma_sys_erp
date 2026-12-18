@@ -16,6 +16,7 @@ function MoneyLines({ obj }) {
   return cs.map((c, i) => <bdi key={c} dir="ltr" style={{ display: "block", textAlign: "right", whiteSpace: "nowrap" }}>{i ? "+ " : ""}{money(obj, c)}{curSuffix(c)}</bdi>);
 }
 import { listStaffCafeteria, staffOwed } from "../data/staffCafeteria";
+import { AccountingReports } from "./AccountingReports";
 
 // أقصى مدة لتقرير الفترة - بيحمي الشاشة من فترة ضخمة (أو تاريخ غلط) تعلّقها.
 const MAX_RANGE_DAYS = 366;
@@ -103,6 +104,8 @@ export function ReportsPanel({ rooms: hotelRoomsProp, bookings: hotelBookingsPro
   const loadedBookings = group ? (allBookings || hotelBookingsProp) : hotelBookingsProp;
   const reportTitleName = group ? `مجموعة ${GROUP_NAME} - كل الفنادق` : hotel.name;
   const [rangeMode, setRangeMode] = useState("day");
+  // "ops" = التقرير التشغيلي (اليومية والخزينة)، "accounting" = التقارير المحاسبية (قائمة دخل، دفاتر، مديونيات، تدقيق)
+  const [view, setView] = useState("ops");
   const [date, setDate] = useState(shiftDayNow());
   const [fromDate, setFromDate] = useState(addDays(shiftDayNow(), -6));
   const [toDate, setToDate] = useState(shiftDayNow());
@@ -270,6 +273,10 @@ export function ReportsPanel({ rooms: hotelRoomsProp, bookings: hotelBookingsPro
             <button className={"cx-btn " + (group ? "cx-btn-gold" : "cx-btn-outline")} data-testid="report-scope-all" onClick={() => setScope("all")}>كل فنادق {GROUP_NAME}</button>
           </div>
         )}
+        <div style={{ display: "flex", gap: 6 }} role="group" aria-label="نوع التقرير">
+          <button className={"cx-btn " + (view === "ops" ? "cx-btn-gold" : "cx-btn-outline")} data-testid="report-view-ops" onClick={() => setView("ops")}>التقرير التشغيلي</button>
+          <button className={"cx-btn " + (view === "accounting" ? "cx-btn-gold" : "cx-btn-outline")} data-testid="report-view-accounting" onClick={() => setView("accounting")}>التقارير المحاسبية</button>
+        </div>
         <div style={{ display: "flex", gap: 6 }}>
           <button className={"cx-btn " + (rangeMode === "day" ? "cx-btn-gold" : "cx-btn-outline")} onClick={() => setRangeMode("day")}>يوم واحد</button>
           <button className={"cx-btn " + (rangeMode === "range" ? "cx-btn-gold" : "cx-btn-outline")} onClick={() => setRangeMode("range")}>فترة</button>
@@ -296,13 +303,18 @@ export function ReportsPanel({ rooms: hotelRoomsProp, bookings: hotelBookingsPro
                 <div className="cx-print-hotel-name">{reportTitleName}</div>
               </div>
               <div className="cx-print-meta">
-                <div className="cx-print-title">تقرير مالي وتشغيلي</div>
+                <div className="cx-print-title">{view === "accounting" ? "تقرير محاسبي" : "تقرير مالي وتشغيلي"}</div>
                 <div>{rangeMode === "day" ? `${arabicWeekday(date)} ${arabicDateLong(date)}` : `من ${fromDate} إلى ${toDate}`}</div>
                 <div>تاريخ الإصدار: {arabicDateLong(todayStr())}{profile?.name ? ` · أُعِد بواسطة: ${profile.name}` : ""}</div>
               </div>
             </div>
             <div className="cx-print-rule" />
           </div>
+
+          {view === "accounting" ? (
+            <AccountingReports records={records} bookings={bookings} roomsCount={rooms.length} from={effFrom} to={effTo} hotels={hotels} group={group} hotelId={hotel.id}
+              canAudit={["gm", "dev", "accounts"].includes(profile?.role)} />
+          ) : (<>
 
           {rangeMode === "day" && (
             <div style={{ overflowX: "auto", marginBottom: 14 }}>
@@ -471,6 +483,8 @@ export function ReportsPanel({ rooms: hotelRoomsProp, bookings: hotelBookingsPro
 
           <button className="cx-btn cx-btn-outline cx-no-print" onClick={copySummary}><Copy size={14} /> نسخ الملخص</button>
           {copyText && <textarea className="cx-textarea" readOnly value={copyText} rows={8} style={{ marginTop: 10 }} onFocus={(e) => e.target.select()} />}
+
+          </>)}
 
           {/* تذييل الطباعة: خانة توقيع/ختم المسؤول، وسطر صغير بيوضح إن
               التقرير متولد أوتوماتيك من نظام مجموعة H&S - شكل ورقة رسمية. */}

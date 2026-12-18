@@ -245,6 +245,24 @@ test.describe("التقارير", () => {
     await expect(page.getByText("إجمالي التحصيل").first()).toBeVisible();
     await expect(page.getByText("لا يوجد سجل").first()).toBeVisible();
   });
+
+  test("التقارير المحاسبية: كل التبويبات بتفتح من غير أخطاء", async ({ page }) => {
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await open(page);
+    await login(page, "boss");
+    await tabs(page).filter({ hasText: "التقارير" }).click();
+    await page.getByTestId("report-view-accounting").click();
+    await expect(page.getByTestId("acc-income")).toBeVisible();
+    await expect(page.getByTestId("acc-occupancy")).toBeVisible();
+    for (const [tab, box] of [["daily", "acc-daily"], ["cash", "acc-cashbook"], ["collections", "acc-collections"], ["expenses", "acc-expenses"], ["ar", "acc-aging"], ["cancel", "acc-prior-paid"], ["audit", "acc-audit"]]) {
+      await page.getByTestId("acc-tab-" + tab).click();
+      await expect(page.getByTestId(box)).toBeVisible();
+    }
+    await page.getByTestId("report-view-ops").click();
+    await expect(page.getByText("إجمالي التحصيل").first()).toBeVisible();
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("شاشة الإعداد الأول", () => {

@@ -58,6 +58,17 @@ update calma_limits set value = 0 where key = 'activity_per_hour';
 select t.reject('AF11 إغراق سجل الحركة سطر سطر بيتوقف', t.dml('st1', $q$insert into activity_log(action) values ('x')$q$), 'ساعة واحدة');
 update calma_limits set value = 1000000 where key = 'activity_per_hour';
 
+-- إقفال الشيفت بأرقام مزيّفة: الأرقام المحفوظة دايمًا حساب السيرفر
+select set_config('request.jwt.claim.sub', '', false);  -- تجهيز بيانات من غير هوية مستخدم
+insert into shift_records(hotel_id, date, shift_key, staff_name, staff_username, handover, expense_float, rows)
+values (1, hotel_today() + 2, 'evening', 'st1', 'st1', '{"EGP": 100}', false, jsonb_build_array(
+  jsonb_build_object('room', 605, 'expenseDesc', 'x', 'expenseAmt', 40, 'expenseCategory', 'أخرى', 'expenseCurrency', 'EGP',
+    'collectionDesc', 'AFsh', 'collectionAmt', 300, 'collectionMethod', 'كاش', 'collectionCurrency', 'EGP', 'paymentDetails', '{}'::jsonb, 'notes', '')));
+select t.pass('AF12 الموظف بيقفل شيفته وباعت أرقام مزيّفة', t.dml('st1', $q$update shift_records set closed = true, closing_cash = '{"EGP": 1}', total_collections = '{"EGP": 1}', by_method_currency = '{}' where date = hotel_today() + 2 and shift_key = 'evening'$q$));
+select t.eqn('AF12 رصيد الخزينة المحفوظ = العهدة + التحصيل - المصاريف (مش الرقم المزيّف)', (select calma_num(closing_cash ->> 'EGP') from shift_records where date = hotel_today() + 2 and shift_key = 'evening'), 360);
+select t.eqn('AF12 إجمالي التحصيل المحفوظ حقيقي', (select calma_num(total_collections ->> 'EGP') from shift_records where date = hotel_today() + 2 and shift_key = 'evening'), 300);
+select t.eqn('AF12 التحصيل حسب الوسيلة حقيقي', (select calma_num(by_method_currency -> 'كاش' ->> 'EGP') from shift_records where date = hotel_today() + 2 and shift_key = 'evening'), 300);
+
 -- حدود الحماية نفسها مقفولة على الواجهة
 select t.reject('AF10 المدير العام مايقدرش يغيّر حدود الحماية', t.dml('gm1', $q$update calma_limits set value = 999999$q$), 'permission denied');
 select t.reject('AF10 محدش من الواجهة يقفل جلسات حد', t.dml('gm1', $q$select calma_revoke_sessions(id) from profiles$q$), 'permission denied');
