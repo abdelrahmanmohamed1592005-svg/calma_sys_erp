@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { Download, ShieldAlert } from "lucide-react";
 import { stackLabels } from "./shared";
 import { fmt, currencyKeysOf } from "../domain/money";
-import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, expenseLedger, collectionsJournal, electronicPayments, cashBook, incomeStatement, toCSV, describeAuditEvent, AGING_BUCKETS, SERVICE_LABELS } from "../domain/accounting";
+import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, expenseLedger, collectionsJournal, electronicPayments, cashBook, expenseFloatBook, incomeStatement, toCSV, describeAuditEvent, AGING_BUCKETS, SERVICE_LABELS } from "../domain/accounting";
 import { listMoneyAudit, AUDIT_LIMIT } from "../data/audit";
 import { settleOldDues } from "../data/payments";
 import { todayStr, addDays } from "../domain/dates";
@@ -14,6 +14,7 @@ const TABS = [
   { key: "summary", label: "الملخص المالي" },
   { key: "daily", label: "الإيراد اليومي" },
   { key: "cash", label: "دفتر الخزينة والعهدة" },
+  { key: "float", label: "دفتر عهدة المصاريف" },
   { key: "collections", label: "يومية التحصيلات" },
   { key: "epay", label: "الفيزا والتحويلات والأونلاين" },
   { key: "expenses", label: "دفتر المصروفات" },
@@ -131,6 +132,7 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
   const expenses = useMemo(() => expenseLedger(records), [records]);
   const collections = useMemo(() => collectionsJournal(records), [records]);
   const cash = useMemo(() => cashBook(records), [records]);
+  const efloat = useMemo(() => expenseFloatBook(records), [records]);
   const epay = useMemo(() => electronicPayments(records, bookings, from, to), [records, bookings, from, to]);
   const income = useMemo(() => incomeStatement(revenue, expenses), [revenue, expenses]);
   const aging = useMemo(() => receivablesAging(bookings, to), [bookings, to]);
@@ -217,6 +219,22 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
             { h: "مصاريف من الخزينة", r: (x) => <M obj={x.expenses} />, x: (x) => moneyText(x.expenses) }, { h: "الرصيد الدفتري", r: (x) => <b><M obj={x.closing} /></b>, x: (x) => moneyText(x.closing) },
             { h: "استلمه الشيفت اللي بعده", r: (x) => (x.nextOpening ? <><M obj={x.nextOpening} /><div style={{ fontSize: 11.5, color: "var(--muted)" }}>{x.nextStaff}</div></> : "—"), x: (x) => (x.nextOpening ? moneyText(x.nextOpening) : "") },
             { h: "الفرق", r: (x) => (Object.keys(x.diff).length ? <b style={{ color: Object.values(x.diff).some((v) => v < 0) ? "var(--rust)" : "#2F7A4A" }}><M obj={x.diff} /></b> : "✓"), x: (x) => moneyText(x.diff) },
+            { h: "الحالة", r: (x) => (x.closed ? "مقفول" : "مفتوح") }]} />
+      </>)}
+
+      {tab === "float" && (<>
+        <div className="cx-card" data-testid="acc-float-totals" style={{ padding: 12, marginBottom: 14, fontSize: 13, lineHeight: 1.9 }}>
+          الإدارة سلّمت للعهدة في الفترة: <b><MI obj={efloat.totals.received} /></b> · اتصرف منها: <b><MI obj={efloat.totals.spent} /></b> · رجع للإدارة آخر اليوم: <b><MI obj={efloat.totals.returned} /></b> · لسه في إيد شيفت مفتوح: <b><MI obj={efloat.totals.inHand} /></b>
+          <br />عجز في تسليم العهدة: <b style={{ color: "var(--rust)" }}><MI obj={efloat.totals.shortage} /></b> · زيادة: <b><MI obj={efloat.totals.surplus} /></b>
+          <div style={{ color: "var(--muted)", fontSize: 12.5, marginTop: 4 }}>الباقي = استلم من الشيفت اللي قبله + استلم من الإدارة − صرف. الفرق = اللي الشيفت اللي بعده استلمه − الباقي (بالسالب = عجز في التسليم). آخر شيفت في اليوم بيرجّع الباقي للإدارة والصبح بيبدأ من صفر. تفاصيل كل مصروف في "دفتر المصروفات".</div>
+        </div>
+        <Table title="دفتر عهدة المصاريف شيفت بشيفت" testid="acc-float" file={`دفتر_عهدة_المصاريف_${tag}.csv`} rows={efloat.rows}
+          cols={[...hcol, { h: "التاريخ", r: (x) => <bdi dir="ltr">{x.date}</bdi>, x: (x) => x.date }, { h: "الشيفت", r: (x) => x.shift }, { h: "الموظف", r: (x) => x.staffName },
+            { h: "استلم من الشيفت اللي قبله", r: (x) => <M obj={x.opening} />, x: (x) => moneyText(x.opening) }, { h: "استلم من الإدارة", r: (x) => <M obj={x.received} />, x: (x) => moneyText(x.received) },
+            { h: "صرف", r: (x) => <M obj={x.spent} />, x: (x) => moneyText(x.spent) },
+            { h: "الباقي معاه", r: (x) => <b style={x.overdrawn ? { color: "var(--rust)" } : undefined}><M obj={x.closing} /></b>, x: (x) => moneyText(x.closing) },
+            { h: "استلمه الشيفت اللي بعده", r: (x) => (x.nextOpening ? <><M obj={x.nextOpening} /><div style={{ fontSize: 11.5, color: "var(--muted)" }}>{x.nextStaff}</div></> : x.returnedToMgmt ? "رجع للإدارة" : "—"), x: (x) => (x.nextOpening ? moneyText(x.nextOpening) : x.returnedToMgmt ? "رجع للإدارة" : "") },
+            { h: "الفرق", r: (x) => (Object.keys(x.diff).length ? <b style={{ color: Object.values(x.diff).some((v) => v < 0) ? "var(--rust)" : "#2F7A4A" }}><M obj={x.diff} />{Object.values(x.diff).some((v) => v < 0) && <div style={{ fontSize: 11.5 }}>بين {x.staffName} و{x.nextStaff}</div>}</b> : "✓"), x: (x) => moneyText(x.diff) },
             { h: "الحالة", r: (x) => (x.closed ? "مقفول" : "مفتوح") }]} />
       </>)}
 

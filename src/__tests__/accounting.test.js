@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, expenseLedger, collectionsJournal, cashBook, incomeStatement, toCSV } from "../domain/accounting";
+import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, expenseLedger, collectionsJournal, cashBook, expenseFloatBook, incomeStatement, toCSV } from "../domain/accounting";
 
 const bk = (o) => ({ id: o.id || Math.random().toString(36), currency: "EGP", status: "مؤكد", source: "مباشر", totalRoom: 0, amountPaid: 0, extras: {}, paymentDetails: {}, ...o });
 
@@ -117,6 +117,26 @@ describe("shift ledgers", () => {
     const short = cashBook([records[1], { ...records[0], handover: { EGP: 900 } }]);
     expect(short.rows[0].diff.EGP).toBe(-150);
     expect(short.variance.shortage.EGP).toBe(150);
+  });
+  it("builds the expense float book and flags handover gaps", () => {
+    const exp = (amt) => ({ room: 101, expenseAmt: amt, expenseCategory: "مشتريات", expenseCurrency: "EGP" });
+    const fl = [
+      rec({ date: "2026-06-01", shiftKey: "morning", staffName: "A", expenseFloat: true, expenseHandover: { EGP: 100 }, expenseReceived: { EGP: 500 }, rows: [exp(150)] }),
+      rec({ date: "2026-06-01", shiftKey: "evening", staffName: "B", expenseFloat: true, expenseHandover: { EGP: 400 }, rows: [exp(100)], closed: true }),
+      rec({ date: "2026-06-01", shiftKey: "night", staffName: "C", expenseFloat: false }), // شيفت قديم: برّه الدفتر
+      rec({ date: "2026-06-02", shiftKey: "morning", staffName: "D", expenseFloat: true, expenseHandover: {}, expenseReceived: { EGP: 200 }, closed: false }), // يوم جديد من صفر
+    ];
+    const b = expenseFloatBook(fl);
+    expect(b.rows).toHaveLength(3);
+    expect(b.rows[0].closing.EGP).toBe(450); // 100 + 500 - 150
+    expect(b.rows[0].diff.EGP).toBe(-50);    // B استلم 400 بس
+    expect(b.rows[0].nextStaff).toBe("B");
+    expect(b.rows[1].closing.EGP).toBe(300);
+    expect(b.rows[1].diff).toEqual({});      // آخر شيفت في اليوم: الباقي رجع للإدارة، مش عجز
+    expect(b.rows[1].returnedToMgmt).toBe(true);
+    expect(b.totals.returned.EGP).toBe(300);
+    expect(b.rows[2].opening).toEqual({});
+    expect(b.totals).toMatchObject({ received: { EGP: 700 }, spent: { EGP: 250 }, inHand: { EGP: 200 }, shortage: { EGP: 50 } });
   });
   it("builds a simple income statement", () => {
     const rev = accrualRevenue([bk({ checkin: "2026-06-01", checkout: "2026-06-02", totalRoom: 1000 })], "2026-06-01", "2026-06-01");
