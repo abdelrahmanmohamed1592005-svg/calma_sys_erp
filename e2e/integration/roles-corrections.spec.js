@@ -938,3 +938,32 @@ test("مدير الشيفت بيعدّل ويمسح الكافيتيريا: اس
   await expect(toast(page)).toContainText("اتمسح تحصيل الكافيتيريا");
   await expect(page.getByTestId("cafeteria-row")).toHaveCount(0);
 });
+
+test("تسوية الأرصدة القديمة: المدير العام بيعاين وبيأكّد بسبب - المتبقي بيتقفل من غير يومية، وفحص التطابق بيعدّي", async ({ page, env }) => {
+  await users(env);
+  const old = await env.seedBooking({ room: 604, guest: "Old Debt", start: -20, nights: 2, price: 500, paid: 0, currency: "EGP", status: "تم تسجيل الخروج" });
+  const future = await env.seedBooking({ room: 605, guest: "Future Guest", start: 5, nights: 1, price: 300, paid: 0, currency: "EGP" });
+  await page.goto("/");
+  await login(page, "boss");
+  await goTab(page, "التقارير");
+  await page.getByTestId("report-view-accounting").click();
+  await page.getByTestId("acc-tab-ar").click();
+  await page.getByTestId("settle-old-open").click();
+  await page.getByTestId("settle-old-preview").click();
+  const box = page.getByTestId("settle-old");
+  await expect(box).toContainText("Old Debt");
+  await expect(box).not.toContainText("Future Guest");                  // حجز جاي مش داخل
+  await expect(page.getByTestId("settle-old-apply")).toBeDisabled();    // من غير سبب
+  expect(Number((await booking(env, old)).amount_paid)).toBe(0);        // المعاينة ماغيّرتش حاجة
+  await page.getByTestId("settle-old-note").fill("أرصدة غلط من قبل السيستم");
+  await page.getByTestId("settle-old-apply").click();
+  await expect(page.getByTestId("settle-old-msg")).toContainText("تمت تسوية 1 حجز");
+  const row = await booking(env, old);
+  expect(Number(row.amount_paid)).toBe(1000);
+  expect(Number(row.payment_details.priorPaid)).toBe(1000);
+  expect(Number((await booking(env, future)).amount_paid)).toBe(0);
+  expect((await env.q("select count(*)::int n from money_audit where tbl = 'bookings' and row_id = $1 and action = 'update'", [old]))[0].n).toBeGreaterThan(0);
+  const res = await env.pool.query(readFileSync(new URL("../../supabase/ops/reconcile.sql", import.meta.url), "utf8"));
+  const rows = (Array.isArray(res) ? res : [res]).flatMap((r) => r.rows || []);
+  expect(rows.filter((r) => r.level === "خطأ")).toEqual([]);
+});

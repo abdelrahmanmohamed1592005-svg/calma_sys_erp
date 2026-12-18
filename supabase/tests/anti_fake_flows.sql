@@ -73,6 +73,28 @@ select t.eqn('AF12 التحصيل حسب الوسيلة حقيقي', (select cal
 select t.reject('AF13 موظف الشيفت مايسجّلش مدفوع قبل السيستم', t.dml('st1', $q$select set_booking_prior_paid((select id from bookings where guest_name = 'AF5'), 50, null, null)$q$), 'اتلغى');
 select t.reject('AF13 المدير العام كمان', t.dml('gm1', $q$select set_booking_prior_paid((select id from bookings where guest_name = 'AF5'), 50, null, null)$q$), 'اتلغى');
 
+-- تسوية الأرصدة القديمة (بداية على نضيف)
+select set_config('request.jwt.claim.sub', '', false);
+insert into bookings(hotel_id, room, guest_name, checkin, checkout, total_room, price_night, currency, other_charges, status)
+values (1, 605, 'AF14', date '2001-01-01', date '2001-01-03', 1000, 500, 'EGP', '{"USD": {"cafeteria": 10}}', 'تم تسجيل الخروج');
+update bookings set amount_paid = 300 where guest_name = 'AF14';
+select t.reject('AF14 موظف الشيفت مايسوّيش أرصدة', t.try('st1', $q$select settle_old_dues(1, date '2001-01-31', 'غلط قديم', true)$q$), 'للمدير العام والحسابات');
+select t.reject('AF14 مدير الحجوزات مايسوّيش أرصدة', t.try('res1', $q$select settle_old_dues(1, date '2001-01-31', 'غلط قديم', true)$q$), 'للمدير العام والحسابات');
+select t.reject('AF14 من غير سبب مرفوضة', t.try('gm1', $q$select settle_old_dues(1, date '2001-01-31', ' ', true)$q$), 'سبب التسوية');
+select t.reject('AF14 تاريخ في المستقبل مرفوض', t.try('acc1', $q$select settle_old_dues(1, hotel_today() + 1, 'غلط قديم', true)$q$), 'النهارده أو قبله');
+select t.pass('AF14 المعاينة بتشتغل', t.try('gm1', $q$select settle_old_dues(1, date '2001-01-31', null, false)$q$));
+select t.eqn('AF14 المعاينة ماغيّرتش حاجة', (select amount_paid from bookings where guest_name = 'AF14'), 300);
+select t.pass('AF14 الحسابات بتسوّي', t.try('acc1', $q$select settle_old_dues(1, date '2001-01-31', 'أرصدة غلط من قبل السيستم', true)$q$));
+select t.eqn('AF14 المدفوع بقى = الإجمالي', (select amount_paid from bookings where guest_name = 'AF14'), 1000);
+select t.eqn('AF14 المتسوّى متعلّم priorPaid', (select calma_num(payment_details ->> 'priorPaid') from bookings where guest_name = 'AF14'), 700);
+select t.eqn('AF14 خدمات الدولار اتقفلت', (select calma_num(other_paid ->> 'USD') from bookings where guest_name = 'AF14'), 10);
+select t.eqn('AF14 والدولار متعلّم priorOther', (select calma_num(payment_details -> 'priorOther' ->> 'USD') from bookings where guest_name = 'AF14'), 10);
+select t.chk('AF14 مفيش متبقي على الحجز', (select booking_hotel_total(b) - b.amount_paid < 0.005 and booking_other_due(b) = '{}'::jsonb from bookings b where guest_name = 'AF14'));
+select t.chk('AF14 مادخلش أي يومية', not exists (select 1 from shift_records, jsonb_array_elements(rows) r where r ->> 'bookingId' = (select id::text from bookings where guest_name = 'AF14')));
+select t.chk('AF14 اتسجّلت في سجل الحركة', exists (select 1 from activity_log where action like 'تسوية أرصدة قديمة:%'));
+select t.pass('AF14 تعديل الحجز من الشاشة', t.dml('res1', $q$update bookings set payment_details = '{"senderName": "", "senderNumber": "", "ref": "", "onlinePaid": false}'::jsonb, notes = 'x' where guest_name = 'AF14'$q$));
+select t.eqn('AF14 تعديل الشاشة مامسحش التسوية', (select calma_num(payment_details -> 'priorOther' ->> 'USD') from bookings where guest_name = 'AF14'), 10);
+
 -- حدود الحماية نفسها مقفولة على الواجهة
 select t.reject('AF10 المدير العام مايقدرش يغيّر حدود الحماية', t.dml('gm1', $q$update calma_limits set value = 999999$q$), 'permission denied');
 select t.reject('AF10 محدش من الواجهة يقفل جلسات حد', t.dml('gm1', $q$select calma_revoke_sessions(id) from profiles$q$), 'permission denied');

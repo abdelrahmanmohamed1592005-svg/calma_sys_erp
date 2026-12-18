@@ -4,6 +4,8 @@ import { stackLabels } from "./shared";
 import { fmt, currencyKeysOf } from "../domain/money";
 import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, expenseLedger, collectionsJournal, electronicPayments, cashBook, incomeStatement, toCSV, describeAuditEvent, AGING_BUCKETS, SERVICE_LABELS } from "../domain/accounting";
 import { listMoneyAudit, AUDIT_LIMIT } from "../data/audit";
+import { settleOldDues } from "../data/payments";
+import { todayStr } from "../domain/dates";
 
 /* التقارير المحاسبية: نفس الفترة والفندق المختارين في شاشة التقارير.
    كل جدول ليه زرار "تصدير Excel" (ملف CSV بيفتح في Excel بالعربي). */
@@ -60,7 +62,50 @@ const Kpi = ({ label, children, testid }) => (
   <div className="cx-card" style={{ padding: "12px 14px" }} data-testid={testid}><div style={{ fontSize: 12.5, color: "var(--muted)" }}>{label}</div><div style={{ fontWeight: 800, fontSize: 15.5 }}>{children}</div></div>
 );
 
-export function AccountingReports({ records, bookings, roomsCount, from, to, hotels, group, hotelId, canAudit }) {
+/* تسوية الأرصدة القديمة: معاينة الأول (إيه اللي هيتقفل) وبعدين تأكيد بسبب مكتوب */
+function SettleOldDues({ hotelId, hotelName }) {
+  const [open, setOpen] = useState(false);
+  const [before, setBefore] = useState(todayStr());
+  const [note, setNote] = useState("");
+  const [preview, setPreview] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  async function run(apply) {
+    setBusy(true); setMsg("");
+    const r = await settleOldDues({ hotelId, before, note, apply });
+    setBusy(false);
+    if (r.error) { setMsg(r.error); return; }
+    if (apply) { setPreview(null); setMsg(`تمت تسوية ${r.data?.count || 0} حجز. الصفحة هتتحدّث دلوقتي.`); setTimeout(() => window.location.reload(), 1500); return; }
+    setPreview(r.data);
+  }
+  if (!open) return <button className="cx-btn cx-btn-outline cx-no-print" data-testid="settle-old-open" style={{ marginBottom: 12, fontSize: 13 }} onClick={() => setOpen(true)}>تسوية الأرصدة القديمة (بداية على نضيف)</button>;
+  return (
+    <div className="cx-card cx-no-print" data-testid="settle-old" style={{ padding: 12, marginBottom: 14, border: "1px solid var(--rust)" }}>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>تسوية الأرصدة القديمة - {hotelName}</div>
+      <div style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 8 }}>بتقفل المتبقي على كل حجز (مش ملغي) دخوله لحد التاريخ اللي تختاره، من غير ما يدخل أي يومية أو خزينة. العملية بتتسجّل في سجل الحركة وسجل التدقيق باسمك، ومينفعش ترجع منها.</div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <div><label style={{ fontSize: 12.5, color: "var(--muted)", display: "block" }}>حجوزات دخولها لحد</label><input className="cx-input" type="date" data-testid="settle-old-date" style={{ width: 160 }} value={before} max={todayStr()} onChange={(e) => { setBefore(e.target.value); setPreview(null); }} /></div>
+        <div style={{ flex: 1, minWidth: 200 }}><label style={{ fontSize: 12.5, color: "var(--muted)", display: "block" }}>السبب (إجباري)</label><input className="cx-input" data-testid="settle-old-note" maxLength={200} placeholder="مثلًا: أرصدة غلط من قبل تشغيل السيستم" value={note} onChange={(e) => setNote(e.target.value)} /></div>
+        <button className="cx-btn cx-btn-outline" data-testid="settle-old-preview" disabled={busy} onClick={() => run(false)}>معاينة</button>
+        <button className="cx-btn cx-btn-outline" disabled={busy} onClick={() => { setOpen(false); setPreview(null); setMsg(""); }}>إلغاء</button>
+      </div>
+      {msg && <div data-testid="settle-old-msg" style={{ marginTop: 8, fontSize: 13, fontWeight: 700 }}>{msg}</div>}
+      {preview && (
+        <div style={{ marginTop: 10 }}>
+          {preview.count === 0 ? <div style={{ fontSize: 13 }}>مفيش حجوزات عليها متبقي لحد التاريخ ده.</div> : (<>
+            <div style={{ fontSize: 13, marginBottom: 6 }}>هيتقفل المتبقي على <b>{preview.count}</b> حجز، بإجمالي <b><MI obj={preview.totals} /></b>:</div>
+            <div style={{ maxHeight: 220, overflowY: "auto", fontSize: 12.5, marginBottom: 8 }}>
+              {preview.items.map((x) => <div key={x.id} style={{ borderBottom: "1px solid var(--hair)", padding: "2px 0" }}>غرفة {x.room} · {x.guest} · <bdi dir="ltr">{x.checkin}</bdi> · <MI obj={{ ...(x.due > 0.004 ? { [x.currency]: x.due } : {}), ...x.other }} /></div>)}
+            </div>
+            <button className="cx-btn cx-btn-gold" data-testid="settle-old-apply" style={{ background: "var(--rust)" }} disabled={busy || note.trim().length < 3} onClick={() => run(true)}>{note.trim().length < 3 ? "اكتب السبب الأول" : `تأكيد تسوية ${preview.count} حجز`}</button>
+          </>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AccountingReports({ records, bookings, roomsCount, from, to, hotels, group, hotelId, canAudit, canSettle }) {
   const [tab, setTab] = useState("summary");
   const hotelName = (id) => hotels.find((h) => h.id === (id ?? 1))?.name || "";
   const tag = `${from}_${to}`;
@@ -198,6 +243,8 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
       )}
 
       {tab === "ar" && (<>
+        {canSettle && !group && <SettleOldDues hotelId={hotelId} hotelName={hotelName(hotelId)} />}
+        {canSettle && group && <div className="cx-no-print" style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 8 }}>تسوية الأرصدة القديمة بتتعمل لكل فندق لوحده - اختار الفندق من فوق.</div>}
         <Table title={`أعمار مديونيات النزلاء في ${to}`} testid="acc-aging" file={`أعمار_المديونيات_${to}.csv`}
           rows={AGING_BUCKETS.map((b) => ({ label: b.label, obj: aging.totals[b.key], n: aging.items.filter((i) => i.bucket === b.key).length }))}
           cols={[{ h: "الفترة", r: (x) => x.label }, { h: "عدد الحجوزات", r: (x) => x.n }, { h: "المبلغ", r: (x) => <M obj={x.obj} />, x: (x) => moneyText(x.obj) }]} />

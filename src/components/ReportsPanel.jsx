@@ -309,7 +309,7 @@ export function ReportsPanel({ rooms: hotelRoomsProp, bookings: hotelBookingsPro
 
           {view === "accounting" ? (
             <AccountingReports records={records} bookings={bookings} roomsCount={rooms.length} from={effFrom} to={effTo} hotels={hotels} group={group} hotelId={hotel.id}
-              canAudit={["gm", "dev", "accounts"].includes(profile?.role)} />
+              canAudit={["gm", "dev", "accounts"].includes(profile?.role)} canSettle={["gm", "dev", "accounts"].includes(profile?.role)} />
           ) : (<>
 
           {rangeMode === "day" && (
