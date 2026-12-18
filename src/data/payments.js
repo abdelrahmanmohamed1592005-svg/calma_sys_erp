@@ -53,9 +53,6 @@ export const recordStaffCafeteria = ({ name, username, description, amount, curr
 export const settleStaffCafeteria = ({ name, username, currency, amount, method, details, devHotel }) =>
   rpc(devHotel ? "dev_settle_staff_cafeteria" : "settle_staff_cafeteria", { ...(devHotel ? { p_hotel: devHotel } : {}), p_name: name, p_username: username || null, p_currency: currency, p_amount: amount, p_method: method, p_details: details || {} });
 
-/* مبلغ اتدفع قبل استلام السيستم: بيتحسب في مدفوع الحجز والمتبقي من غير ما يدخل أي يومية/خزينة */
-export const setBookingPriorPaid = ({ bookingId, amount, note, expectedUpdatedAt }) =>
-  rpc("set_booking_prior_paid", { p_booking: bookingId, p_amount: Number(amount) || 0, p_note: note || null, p_expected: expectedUpdatedAt || null });
 
 /* رسوم الفيزا: مبلغ بيحدده الموظف بيتدفع على الفيزا مع الدفعة - بيتحسب على النزيل وبيتسجّل في اليومية صف "رسوم فيزا" */
 export const recordVisaFee = ({ bookingId, amount, details }) => rpc("record_visa_fee", { p_booking: bookingId, p_amount: Number(amount) || 0, p_details: details || {} });

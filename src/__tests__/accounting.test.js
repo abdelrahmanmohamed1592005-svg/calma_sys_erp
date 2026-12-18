@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, priorPaidList, expenseLedger, collectionsJournal, cashBook, incomeStatement, toCSV } from "../domain/accounting";
+import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, expenseLedger, collectionsJournal, cashBook, incomeStatement, toCSV } from "../domain/accounting";
 
 const bk = (o) => ({ id: o.id || Math.random().toString(36), currency: "EGP", status: "مؤكد", source: "مباشر", totalRoom: 0, amountPaid: 0, extras: {}, paymentDetails: {}, ...o });
 
@@ -71,7 +71,7 @@ describe("receivables aging and deposits", () => {
   });
 });
 
-describe("cancellations, refunds and prior-paid", () => {
+describe("cancellations and refunds", () => {
   const at = new Date("2026-04-10T12:00:00").getTime();
   const list = [
     bk({ id: "k", status: "ملغي", checkin: "2026-04-05", checkout: "2026-04-07", totalRoom: 1000, amountPaid: 300 }),
@@ -86,11 +86,6 @@ describe("cancellations, refunds and prior-paid", () => {
     expect(c.sums.pending.EGP).toBe(400);
     expect(c.sums.refunded.EGP).toBe(250);
     expect(c.sums.lostRevenue.EGP).toBe(2000);
-  });
-  it("lists prior-paid amounts for review", () => {
-    const p = priorPaidList(list, "2026-04-01", "2026-04-30");
-    expect(p.total.EGP).toBe(500);
-    expect(p.items[0].note).toBe("إيصال 12");
   });
 });
 
@@ -150,5 +145,36 @@ describe("audit trail in accountant language", () => {
     expect(h).toMatchObject({ kind: "تعديل عهدة", level: "high", hotelId: 2 });
     expect(h.text).toContain("EGP: 1000 ← 500");
     expect(describeAuditEvent({ tbl: "bookings", action: "update", old_val: { amount_paid: 0, total_room: 500 }, new_val: { amount_paid: 200, total_room: 500 } }).level).toBe("info");
+  });
+});
+
+import { electronicPayments } from "../domain/accounting";
+describe("electronic and online payments with their details", () => {
+  it("lists every non-cash ledger line with sender details and flags missing ones", () => {
+    const records = [rec({ date: "2026-06-01", shiftKey: "morning", rows: [
+      { room: 101, collectionAmt: 500, collectionMethod: "فيزا", collectionCurrency: "EGP", paymentDetails: { senderNumber: "4111111111111234" } },
+      { room: 102, collectionAmt: 300, collectionMethod: "فودافون كاش", collectionCurrency: "EGP", paymentDetails: { senderName: "منى", senderNumber: "01012345678" } },
+      { room: 103, collectionAmt: 200, collectionMethod: "تحويل بنكي / انستاباي", collectionCurrency: "EGP", paymentDetails: {} },
+      { room: 104, collectionAmt: 900, collectionMethod: "كاش", collectionCurrency: "EGP" },
+    ] })];
+    const e = electronicPayments(records, [], "2026-06-01", "2026-06-01");
+    expect(e.lines).toHaveLength(3);
+    expect(e.lines[0].number).toBe("****1234");
+    expect(e.lines[1]).toMatchObject({ name: "منى", number: "01012345678", missing: false });
+    expect(e.lines[2].missing).toBe(true);
+    expect(e.missing).toBe(1);
+    expect(e.byMethod.find((m) => m.method === "فيزا").total.EGP).toBe(500);
+  });
+  it("groups online-paid bookings by platform with the room amount the platform owes", () => {
+    const list = [
+      bk({ checkin: "2026-06-02", checkout: "2026-06-04", totalRoom: 2000, source: "Booking.com", paymentDetails: { onlinePaid: true, ref: "BK-77" } }),
+      bk({ checkin: "2026-06-03", checkout: "2026-06-04", totalRoom: 100, currency: "USD", source: "Expedia", paymentDetails: { onlinePaid: true, onlineRoomAmount: 80 } }),
+      bk({ checkin: "2026-06-03", checkout: "2026-06-04", totalRoom: 999, source: "Booking.com", status: "ملغي", paymentDetails: { onlinePaid: true } }),
+      bk({ checkin: "2026-06-03", checkout: "2026-06-04", totalRoom: 999 }),
+    ];
+    const e = electronicPayments([], list, "2026-06-01", "2026-06-30");
+    expect(e.online).toHaveLength(2);
+    expect(e.online[0]).toMatchObject({ platform: "Booking.com", amount: 2000, ref: "BK-77", nights: 2 });
+    expect(e.byPlatform.find((p) => p.platform === "Expedia").total.USD).toBe(80);
   });
 });

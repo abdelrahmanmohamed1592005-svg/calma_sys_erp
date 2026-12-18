@@ -8,7 +8,7 @@ import { findOverlappingBookings, planDuplicateResolution, repricedTotalRoom, ea
 import { useShiftGate } from "../hooks/useShiftGate";
 import { useHotel } from "../lib/hotelContext";
 import { getPaymentsIndex, getBookingLedgerRows, editLedgerPaymentRow, splitLedgerPaymentRow, removeLedgerPaymentRow } from "../data/shifts";
-import { changeBookingCurrency, setBookingPriorPaid, devDeleteBooking, recordVisaFee, devRestoreBooking, payLinesError, recordAnyPayment, ensureLineRates } from "../data/payments";
+import { changeBookingCurrency, devDeleteBooking, recordVisaFee, devRestoreBooking, payLinesError, recordAnyPayment, ensureLineRates } from "../data/payments";
 import { purgeBookingFromLedgers } from "../data/shifts";
 import { searchBookings, getBookingsOverlapping, bookingsWindowStart } from "../data/bookings";
 import { guarded } from "../lib/busy";
@@ -27,9 +27,7 @@ function StepHead({ n, title, hint, done, optional }) {
 function emptyBooking() {
   return { id: uid(), code: "", room: "", guestName: "", phone: "", pax: 1, guestCodes: [""], checkin: todayStr(), checkout: addDays(todayStr(), 1), priceNight: "", currency: "EGP", fxRates: {}, totalRoom: "", extras: { laundry: "", cafeteria: "", tours: "", pickup: "" }, earlyCheckin: { applied: false, fee: "", note: "" }, paymentMethod: "كاش", paymentDetails: emptyPaymentDetails(), amountPaid: "", source: "مباشر", status: "مؤكد", approvalStatus: "approved", notes: "", imported: false, needsRoomReview: false,
     // دفعة مقدّمة (اختيارية) وقت إضافة الحجز - كل دفعة ليها وسيلتها وتفاصيلها (آخر ٤ أرقام الفيزا / اسم ورقم المحوِّل) وبتتسجّل في اليومية بيهم
-    payNow: { amount: "", method: "كاش", details: emptyPaymentDetails(), fee: "" }, payMore: [],
-    // مدفوع قبل السيستم (اختياري): اتدفع برّه السيستم - بيتكتب على الحجز ومابيدخلش اليومية ولا الخزينة
-    prior: { amount: "", note: "" } };
+    payNow: { amount: "", method: "كاش", details: emptyPaymentDetails(), fee: "" }, payMore: [] };
 }
 
 /* تسجيل دفعة (عربون/سداد) على حجز موجود من قايمة الحجوزات - لموظف الشيفت: قبل كده التحصيل كان من لوحة الغرف بس (حجوزات اليوم وبعده بيومين)،
@@ -260,8 +258,7 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
   // الخانات الرقمية اللي قيمتها صفر بتتعرض فاضية (مش "0" لازم يتمسح بالإيد قبل الكتابة)
   const blankZeros = (o, keys) => { const out = { ...o }; keys.forEach((k) => { if ((Number(out[k]) || 0) === 0) out[k] = ""; }); return out; };
   function formFromBooking(b) { return { ...b, guestCodes: normalizeGuestCodes(b.guestCodes, b.pax), extras: blankZeros(b.extras || {}, ["laundry", "cafeteria", "tours", "pickup"]), earlyCheckin: blankZeros(b.earlyCheckin || { applied: false, fee: "", note: "" }, ["fee"]), paymentDetails: b.paymentDetails || emptyPaymentDetails(), payNow: { amount: "", method: "كاش", details: emptyPaymentDetails() } }; }
-  // فورم التعديل = الحجز + خانة "مدفوع قبل السيستم" بقيمتها الحالية
-  const formForEdit = (b) => ({ ...formFromBooking(b), prior: { amount: Number(b.paymentDetails?.priorPaid) ? String(b.paymentDetails.priorPaid) : "", note: b.paymentDetails?.priorPaidNote || "" } });
+  const formForEdit = (b) => formFromBooking(b);
   function startEdit(b) { const f = formForEdit(b); formBaseRef.current = f; setForm(f); }
 
   const isExistingBooking = form ? bookings.some((b) => b.id === form.id) : false;
@@ -303,12 +300,7 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
   // سطر بعملة تانية بيتحسب بمقابله بعملة الحجز (بسعر الحجز أو السعر اللي اتكتب جنب السطر)
   const extraLineCovered = (l) => { const a = Math.max(0, Number(l.amount) || 0); const c = l.currency || form?.currency; return c && form && c !== form.currency ? a / (bookingFxRate({ ...formBk, fxRates: { ...formBk.fxRates, ...lineRates(l) } }, c) || Infinity) : a; };
   const advanceNow = form && !collectionLocked ? extraLineCovered(form.payNow || {}) + (form.payMore || []).reduce((t, l) => t + extraLineCovered(l), 0) : 0;
-  // مدفوع قبل السيستم بيتكتب من الفورم (حجز جديد أو تعديل): في التعديل المدفوع الحالي فيه القديم، فبنحسب الفرق بس
-  const priorOld = isExistingBooking ? Number(originalBooking?.paymentDetails?.priorPaid) || 0 : 0;
-  // مدفوع قبل السيستم: موظف الشيفت بيكتبه مع الحجز الجديد، والتعديل على حجز موجود لمدير الشيفت والمطوّر
-  const canPrior = isExistingBooking ? !!perms.editPriorPaid : !!perms.priorPaid;
-  const priorNow = form && canPrior && !form.paymentDetails?.onlinePaid ? Math.max(0, Number(form.prior?.amount) || 0) - priorOld : 0;
-  const balanceRaw = form ? Math.round((grandTotal - paidBefore - advanceNow - priorNow) * 100) / 100 : 0;
+  const balanceRaw = form ? Math.round((grandTotal - paidBefore - advanceNow) * 100) / 100 : 0;
   const balanceDue = balanceRaw > 0.004 ? balanceRaw : 0;
   // كل الحجوزات الفعلية المتعارضة مع الغرفة/التواريخ دي، والخطة اللي هتتنفذ
   // لو تأكّد "تسكين مكرر" - بتتحسب لحظيًا عشان الموظف يشوف قبل ما يحفظ إيه اللي
@@ -343,7 +335,7 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
     const fresh = formForEdit(originalBooking), base = formBaseRef.current || {}, merged = { ...fresh };
     Object.keys(f).forEach((k) => {
       if (k === "updatedAt" || k === "amountPaid" || same(f[k], base[k])) return;
-      if (["extras", "earlyCheckin", "paymentDetails", "prior"].includes(k) && f[k] && base[k] && typeof f[k] === "object") {
+      if (["extras", "earlyCheckin", "paymentDetails"].includes(k) && f[k] && base[k] && typeof f[k] === "object") {
         merged[k] = { ...fresh[k] };
         Object.keys(f[k]).forEach((kk) => { if (!same(f[k][kk], base[k][kk])) merged[k][kk] = f[k][kk]; });
       } else merged[k] = f[k];
@@ -431,11 +423,7 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
       pax: Math.max(1, Math.floor(Number(form.pax) || 1)), priceNight: priceNightNum, totalRoom: totalRoomNum, amountPaid: isExistingBooking ? Number(originalBooking?.amountPaid) || 0 : 0,
       extras: clampedExtras, earlyCheckin: { ...clampedEarlyCheckin, note: sanitizeText(clampedEarlyCheckin.note, 300) }, paymentMethod: payMethod, paymentDetails: cleanPaymentDetails, needsRoomReview: false, approvalStatus: "approved",
     };
-    delete cleaned.payNow; delete cleaned.payMore; delete cleaned.prior; delete cleaned.__fxCur;
-    const prior = canPrior && !online ? Math.round((Number(form.prior?.amount) || 0) * 100) / 100 : 0;
-    const priorNote = sanitizeText(form.prior?.note, 200);
-    const priorChanged = isExistingBooking ? canPrior && !online && (prior !== priorOld || priorNote !== (originalBooking?.paymentDetails?.priorPaidNote || "")) : prior > 0;
-    if (!Number.isFinite(prior) || prior < 0) { showToast("المدفوع قبل السيستم لازم يكون رقم صحيح مش سالب"); return; }
+    delete cleaned.payNow; delete cleaned.payMore; delete cleaned.__fxCur;
     const visaFee = advance > 0 && payNow.method === "فيزا" && (!payNow.currency || payNow.currency === form.currency) ? Math.round((Number(payNow.fee) || 0) * 100) / 100 : 0;
     if (!Number.isFinite(visaFee) || visaFee < 0) { showToast("رسوم الفيزا لازم تكون صفر أو أكتر"); return; }
     if (!cleaned.guestName) { showToast("لازم تحدد الغرفة واسم النزيل"); return; }
@@ -553,13 +541,7 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
       if (f.error) payFailed += `${payFailed ? " | " : "⚠ "}رسوم الفيزا (${fmt(visaFee)} ${cleaned.currency}) ماتسجّلتش: ${f.error} - سجّلها من "تسجيل دفعة"`;
       else note += ` — رسوم فيزا ${fmt(visaFee)} ${cleaned.currency}`;
     }
-    // مدفوع قبل السيستم: على الحجز بس - مابيدخلش اليومية ولا الخزينة
-    if (priorChanged) {
-      const pr = await setBookingPriorPaid({ bookingId: savedId, amount: prior, note: priorNote });
-      if (pr.error) payFailed += `${payFailed ? " | " : "⚠ "}المدفوع قبل السيستم (${fmt(prior)} ${cleaned.currency}) ماتسجّلش: ${pr.error} - افتح "تعديل الحجز" واكتبه تاني`;
-      else note += prior > 0 ? ` — ${fmt(prior)} ${cleaned.currency} مدفوع قبل السيستم (مادخلش الخزينة)` : " — اتشال المدفوع قبل السيستم";
-    }
-    if ((moreLines.length || visaFee > 0 || priorChanged) && onRefresh) await onRefresh();
+    if ((moreLines.length || visaFee > 0) && onRefresh) await onRefresh();
     refundRequests.forEach((c) => { note += ` — ${c.guestName} غادر مبكرًا: اتحاسب على الليالي اللي قعدها، والـ ${fmt((Number(c.amountPaid) || 0) - bookingGrandTotal(c))} ${c.currency} الزيادة المدفوعة فضلت في الفندق`; });
     const paidAfter = Number(cleaned.amountPaid) || 0;
     if (!cleaned.paymentDetails?.onlinePaid && isExistingBooking && paidAfter > bookingGrandTotal(cleaned) && cleaned.status !== "ملغي") note += ` — المدفوع (${fmt(paidAfter)}) بقى أكبر من الإجمالي الجديد بـ ${fmt(paidAfter - bookingGrandTotal(cleaned))} ${cleaned.currency} - الزيادة بتفضل في الفندق`;
@@ -795,17 +777,6 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
                     );
                   })}
                   <button type="button" className="cx-btn cx-btn-outline" data-testid="advance-add-line" style={{ marginTop: 8, fontSize: 13 }} onClick={() => setForm({ ...form, payMore: [...(form.payMore || []), { amount: "", currency: form.currency, method: "كاش", details: emptyPaymentDetails() }] })}><Plus size={13} /> دفعة تانية بوسيلة أو عملة تانية</button>
-                </div>
-                </PaySec>
-              )}
-              {canPrior && !form.paymentDetails?.onlinePaid && (
-                <PaySec id="pay-sec-prior" title={isExistingBooking ? "مدفوع قبل السيستم" : null}>
-                <div data-testid="new-prior-paid" style={{ marginTop: 8, paddingTop: 8, borderTop: "1px dashed var(--hair)" }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>مدفوع قبل السيستم (اختياري) - بيتكتب على الحجز ومش بيدخل اليومية ولا الخزينة</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 8 }}>
-                    <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>المبلغ ({form.currency})</label><input className="cx-input" data-testid="new-prior-amount" type="number" min="0" value={form.prior?.amount ?? ""} onChange={(e) => setForm({ ...form, prior: { ...form.prior, amount: e.target.value } })} /></div>
-                    <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>ملاحظة (اتدفع إمتى / إزاي)</label><input className="cx-input" data-testid="new-prior-note" value={form.prior?.note ?? ""} onChange={(e) => setForm({ ...form, prior: { ...form.prior, note: e.target.value } })} /></div>
-                  </div>
                 </div>
                 </PaySec>
               )}

@@ -255,7 +255,8 @@ test.describe("التقارير", () => {
     await page.getByTestId("report-view-accounting").click();
     await expect(page.getByTestId("acc-income")).toBeVisible();
     await expect(page.getByTestId("acc-occupancy")).toBeVisible();
-    for (const [tab, box] of [["daily", "acc-daily"], ["cash", "acc-cashbook"], ["collections", "acc-collections"], ["expenses", "acc-expenses"], ["ar", "acc-aging"], ["cancel", "acc-prior-paid"], ["audit", "acc-audit"]]) {
+    await expect(page.getByTestId("acc-tab-cancel")).toHaveCount(0);
+    for (const [tab, box] of [["daily", "acc-daily"], ["cash", "acc-cashbook"], ["collections", "acc-collections"], ["epay", "acc-epay-lines"], ["expenses", "acc-expenses"], ["ar", "acc-aging"], ["audit", "acc-audit"]]) {
       await page.getByTestId("acc-tab-" + tab).click();
       await expect(page.getByTestId(box)).toBeVisible();
     }

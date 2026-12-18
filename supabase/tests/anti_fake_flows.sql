@@ -69,6 +69,10 @@ select t.eqn('AF12 رصيد الخزينة المحفوظ = العهدة + ال�
 select t.eqn('AF12 إجمالي التحصيل المحفوظ حقيقي', (select calma_num(total_collections ->> 'EGP') from shift_records where date = hotel_today() + 2 and shift_key = 'evening'), 300);
 select t.eqn('AF12 التحصيل حسب الوسيلة حقيقي', (select calma_num(by_method_currency -> 'كاش' ->> 'EGP') from shift_records where date = hotel_today() + 2 and shift_key = 'evening'), 300);
 
+-- "مدفوع قبل السيستم" اتلغى: الدالة بترفض لأي حد
+select t.reject('AF13 موظف الشيفت مايسجّلش مدفوع قبل السيستم', t.dml('st1', $q$select set_booking_prior_paid((select id from bookings where guest_name = 'AF5'), 50, null, null)$q$), 'اتلغى');
+select t.reject('AF13 المدير العام كمان', t.dml('gm1', $q$select set_booking_prior_paid((select id from bookings where guest_name = 'AF5'), 50, null, null)$q$), 'اتلغى');
+
 -- حدود الحماية نفسها مقفولة على الواجهة
 select t.reject('AF10 المدير العام مايقدرش يغيّر حدود الحماية', t.dml('gm1', $q$update calma_limits set value = 999999$q$), 'permission denied');
 select t.reject('AF10 محدش من الواجهة يقفل جلسات حد', t.dml('gm1', $q$select calma_revoke_sessions(id) from profiles$q$), 'permission denied');

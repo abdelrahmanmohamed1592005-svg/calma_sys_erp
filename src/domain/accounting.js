@@ -5,7 +5,7 @@
      (حجز من ٣٠ لـ ٢ في الشهر = ليلتين في الشهر الأول وليلة في التاني).
    - الخدمات (غسيل/كافيتيريا/جولات/بيك أب/رسوم فيزا) بتتحسب يوم آخر ليلة في الإقامة، والدخول المبكر يوم الدخول.
    - الفلوس اللي اتحصّلت فعلاً (الخزينة) من اليوميات - ده "الأساس النقدي"، والاتنين بيتعرضوا جنب بعض. */
-import { bookingGrandTotal, onlineRoomCovered, bookingDueLines, computeShiftTotals, refundDueAmount, EXTRA_KEYS, currencyKeysOf } from "./money";
+import { bookingGrandTotal, onlineRoomCovered, isVisaMethod, normalizeLast4, bookingDueLines, computeShiftTotals, refundDueAmount, EXTRA_KEYS, currencyKeysOf } from "./money";
 import { addDays, nightsBetween } from "./dates";
 import { SHIFTS } from "./constants";
 
@@ -195,23 +195,6 @@ export function cancellationsAndRefunds(bookings, from, to) {
   return { cancelled, refunds, sums };
 }
 
-/* ٦) "مدفوع قبل السيستم": فلوس اتسجّلت على حجز من غير ما تعدّي على اليومية - لازم المحاسب يراجعها بإيصالاتها. */
-export function priorPaidList(bookings, from, to) {
-  const total = {};
-  const items = [];
-  const fromMs = new Date(from + "T00:00:00").getTime(), toMs = new Date(addDays(to, 1) + "T00:00:00").getTime();
-  (bookings || []).forEach((b) => {
-    const amt = Number(b.paymentDetails?.priorPaid) || 0;
-    if (amt <= 0) return;
-    const created = Number(b.createdAt) || 0;
-    const inRange = (b.checkin >= from && b.checkin <= to) || (created >= fromMs && created < toMs);
-    if (!inRange) return;
-    add(total, curOf(b), amt);
-    items.push({ id: b.id, code: b.code, room: b.room, guestName: b.guestName, checkin: b.checkin, currency: curOf(b), amount: amt, note: b.paymentDetails?.priorPaidNote || "", createdBy: b.createdBy, createdAt: created, status: b.status, hotelId: b.hotelId });
-  });
-  return { total, items };
-}
-
 const sortRecords = (records) => (records || []).slice().sort((a, b) =>
   (a.hotelId ?? 1) - (b.hotelId ?? 1) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) || (SHIFT_ORDER[a.shiftKey] ?? 9) - (SHIFT_ORDER[b.shiftKey] ?? 9));
 
@@ -277,6 +260,39 @@ export function cashBook(records) {
       opening, cashIn: t.cashCollections, expenses: expensesFromDrawer, closing: t.closingCash, nextOpening, nextStaff: next?.staffName || null, diff });
   });
   return { rows, variance };
+}
+
+/* ٨ب) المدفوعات الإلكترونية بتفاصيلها:
+   - lines: كل تحصيل غير كاش في اليوميات (فيزا / فودافون كاش / انستاباي / تحويل بنكي ...) بالتفاصيل اللي اتكتبت:
+     فيزا = آخر ٤ أرقام الكارت، والتحويلات والمحافظ = اسم المرسل ورقمه. بند من غير تفاصيل متعلّم missing.
+   - online: الحجوزات المدفوعة أونلاين للمنصة (تاريخ الدخول في الفترة) - المبلغ اللي المنصة المفروض تحوّله، حسب المنصة.
+   كل المجاميع لكل وسيلة/منصة ولكل عملة لوحدها. */
+export function electronicPayments(records, bookings, from, to) {
+  const lines = [], byMethod = {}, online = [], byPlatform = {};
+  let missing = 0;
+  sortRecords(records).forEach((r) => recordLines(r).forEach(({ where, x }) => {
+    const amt = Number(x.collectionAmt) || 0;
+    const m = x.collectionMethod || "كاش";
+    if (!amt || m === "كاش") return;
+    const cur = x.collectionCurrency || "EGP", d = x.paymentDetails || {};
+    const visa = isVisaMethod(m);
+    const name = visa ? "" : String(d.senderName || "").trim();
+    const number = visa ? (normalizeLast4(d.senderNumber) ? "****" + normalizeLast4(d.senderNumber) : "") : String(d.senderNumber || "").trim();
+    const noDetails = amt > 0 && !number && !name;
+    if (noDetails) missing += 1;
+    byMethod[m] = byMethod[m] || { method: m, count: 0, total: {} };
+    byMethod[m].count += 1; add(byMethod[m].total, cur, amt);
+    lines.push({ date: r.date, shiftKey: r.shiftKey, shift: shiftLabel(r.shiftKey), staffName: r.staffName, where, desc: x.collectionDesc || "", method: m, name, number, ref: String(d.ref || "").trim(), amount: amt, currency: cur, refund: amt < 0, missing: noDetails, hotelId: r.hotelId ?? 1 });
+  }));
+  (bookings || []).forEach((b) => {
+    if (isCancelled(b) || !b.paymentDetails?.onlinePaid || !b.checkin || b.checkin < from || b.checkin > to) return;
+    const cur = curOf(b), amt = onlineRoomCovered(b), platform = b.source || "غير محدد";
+    byPlatform[platform] = byPlatform[platform] || { platform, count: 0, nights: 0, total: {} };
+    byPlatform[platform].count += 1; byPlatform[platform].nights += nightsBetween(b.checkin, b.checkout); add(byPlatform[platform].total, cur, amt);
+    online.push({ id: b.id, code: b.code, guestName: b.guestName, room: b.room, platform, checkin: b.checkin, checkout: b.checkout, nights: nightsBetween(b.checkin, b.checkout), amount: amt, currency: cur, ref: String(b.paymentDetails?.ref || "").trim(), status: b.status, hotelId: b.hotelId });
+  });
+  online.sort((a, b) => (a.checkin < b.checkin ? -1 : a.checkin > b.checkin ? 1 : 0));
+  return { lines, byMethod: Object.values(byMethod), online, byPlatform: Object.values(byPlatform), missing };
 }
 
 /* ١٠) قائمة الدخل المبسّطة لكل عملة: الإيراد المستحق - المصروفات = صافي الربح التشغيلي */

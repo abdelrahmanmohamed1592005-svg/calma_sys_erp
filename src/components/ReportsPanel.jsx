@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { AlertTriangle, Copy, Printer, Wallet, Receipt, Landmark, BedDouble } from "lucide-react";
 import { DateRange, Logo, RoomName, stackLabels } from "./shared";
 import { getBookingsOverlapping, bookingsWindowStart } from "../data/bookings";
-import { emptyMoney, computeShiftTotals, trackBalances, methodTransactions, bookingDueLines, formatMoneyLines, onlineRoomCovered, directBookingPaymentsByMethod, fmt, money, currencyKeysOf, PAYMENT_METHODS, EXPENSE_CATEGORIES } from "../domain/money";
+import { emptyMoney, computeShiftTotals, methodTransactions, bookingDueLines, formatMoneyLines, onlineRoomCovered, directBookingPaymentsByMethod, fmt, money, currencyKeysOf, PAYMENT_METHODS, EXPENSE_CATEGORIES } from "../domain/money";
 import { SHIFTS, GROUP_NAME } from "../domain/constants";
 import { useHotel } from "../lib/hotelContext";
 import { todayStr, shiftDayNow, addDays, arabicWeekday, arabicDateLong, nightsBetween } from "../domain/dates";
@@ -43,10 +43,7 @@ function aggregateShifts(records) {
   });
   const netCash = emptyMoney();
   currencyKeysOf(totalCollections, totalExpenses).forEach((c) => { netCash[c] = (totalCollections[c] || 0) - (totalExpenses[c] || 0); });
-  // متابعة العهدة لكل وسيلة وعملة: عهدة أول شيفت + تحصيل الفترة - المصاريف + فرق أي عهدة اتكتبت بالإيد في شيفت لاحق
-  // = رصيد آخر شيفت فعلاً (قبل كده عهدة الفيزا اللي موظف كتبها في شيفت بعده ماكانتش بتدخل في الإجمالي).
-  const balances = trackBalances(records);
-  return { totalExpenses, totalCollections, cashCollections, byMethodCurrency, byCategory, flaggedShifts, netCash, balances, cafeteria };
+  return { totalExpenses, totalCollections, cashCollections, byMethodCurrency, byCategory, flaggedShifts, netCash, cafeteria };
 }
 
 function aggregateBookings(bookings, fromDate, toDate, journaledIds) {
@@ -239,7 +236,6 @@ export function ReportsPanel({ rooms: hotelRoomsProp, bookings: hotelBookingsPro
   const allMethods = useMemo(() => {
     const set = new Set(PAYMENT_METHODS);
     Object.keys(combinedByMethodCurrency || {}).forEach((m) => set.add(m));
-    Object.keys(agg.balances || {}).forEach((m) => set.add(m));
     Object.keys(agg.byMethodCurrency || {}).forEach((m) => set.add(m));
     return Array.from(set);
   }, [combinedByMethodCurrency, agg]);
@@ -350,36 +346,6 @@ export function ReportsPanel({ rooms: hotelRoomsProp, bookings: hotelBookingsPro
             <div style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 6 }}>كل تحصيل أو رد فلوس بيتسجّل من اليومية تلقائيًا.</div>
             <div style={{ overflowX: "auto" }}><table ref={stackLabels} className="cx-table cx-stack" style={{ fontSize: 13 }}><thead><tr><th className="cx-th">طريقة الدفع</th>{reportCurrencies.map((c) => <th className="cx-th" key={c}>{c}</th>)}</tr></thead><tbody>{allMethods.filter((m) => reportCurrencies.some((c) => Math.abs(Number(combinedByMethodCurrency[m]?.[c]) || 0) > 0.004)).map((m) => <tr key={m}><td>{m}</td>{reportCurrencies.map((c) => <td key={c}>{money(combinedByMethodCurrency[m], c)}</td>)}</tr>)}</tbody></table></div>
           </div>
-
-          {allMethods.some((m) => currencyKeysOf(agg.balances?.[m]?.opening, agg.balances?.[m]?.closing, m === "كاش" ? agg.cashCollections : agg.byMethodCurrency?.[m]).length > 0) && (
-            <div className="cx-card" data-testid="balances-table" style={{ padding: 12, marginBottom: 14 }}>
-              <div style={{ fontSize: 15.5, fontWeight: 700, marginBottom: 2, color: "var(--ink)" }}>متابعة العهدة والتحصيل حسب وسيلة الدفع والعملة</div>
-              <div style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 6 }}>"الإجمالي دلوقتي" = رصيد آخر شيفت في الفترة (بالعهدة اللي فاتح الشيفت كتبها).</div>
-              <div style={{ overflowX: "auto" }}>
-                <table ref={stackLabels} className="cx-table cx-stack" style={{ fontSize: 13 }}>
-                  <thead><tr><th className="cx-th">الوسيلة</th><th className="cx-th">العملة</th><th className="cx-th">كانت قبل</th><th className="cx-th">حصلت في الفترة</th><th className="cx-th">مصاريف الفترة</th><th className="cx-th">الإجمالي دلوقتي</th></tr></thead>
-                  <tbody>
-                    {allMethods.flatMap((m) => {
-                      const isCash = m === "كاش";
-                      const bal = agg.balances?.[m] || { opening: {}, closing: {}, adjust: {} };
-                      const collected = isCash ? agg.cashCollections : agg.byMethodCurrency?.[m];
-                      const curs = currencyKeysOf(bal.opening, bal.closing, collected);
-                      return curs.map((cur) => (
-                        <tr key={m + cur}>
-                          <td>{m}</td>
-                          <td>{cur}</td>
-                          <td>{money(bal.opening, cur)}</td>
-                          <td>{money(collected, cur)}</td>
-                          <td>{isCash ? money(agg.totalExpenses, cur) : "—"}</td>
-                          <td style={{ fontWeight: 800, color: "var(--teal)" }}>{money(bal.closing, cur)}</td>
-                        </tr>
-                      ));
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
 
           {nonCashTx.length > 0 && (
             <div className="cx-card" data-testid="report-noncash-tx" style={{ padding: 12, marginBottom: 14 }}>

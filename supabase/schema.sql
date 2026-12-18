@@ -6079,7 +6079,21 @@ drop trigger if exists shift_records_zz_server_totals on shift_records;
 create trigger shift_records_zz_server_totals before insert or update on shift_records
   for each row execute function shift_records_server_totals();
 
-create or replace function calma_schema_version() returns int language sql immutable as $$ select 73 $$;
+-- ============================================================================
+-- ٢٤) إلغاء "مدفوع قبل السيستم" نهائيًا (قرار المالك): أي فلوس لازم تتسجل من "تسجيل دفعة" فتدخل اليومية والخزينة.
+--     الدالة فضلت موجودة بنفس الشكل (عشان أي نسخة قديمة من الواجهة تاخد رسالة واضحة) بس بترفض دايمًا.
+--     المبالغ القديمة اللي اتسجلت قبل كده فضلت على حجوزاتها زي ما هي (keep_prior_paid لسه بيحميها).
+-- ============================================================================
+create or replace function set_booking_prior_paid(p_booking uuid, p_amount numeric, p_note text default null, p_expected timestamptz default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  raise exception 'تسجيل "مدفوع قبل السيستم" اتلغى - سجّل الفلوس من "تسجيل دفعة" عشان تدخل اليومية والخزينة';
+end;
+$$;
+revoke all on function set_booking_prior_paid(uuid, numeric, text, timestamptz) from public, anon;
+grant execute on function set_booking_prior_paid(uuid, numeric, text, timestamptz) to authenticated;
+
+create or replace function calma_schema_version() returns int language sql immutable as $$ select 74 $$;
 revoke all on function calma_schema_version() from public, anon;
 grant execute on function calma_schema_version() to authenticated;
 -- PostgREST بيحمّل الدوال الجديدة في الـ cache؛ من غير ده ممكن تفضل "مش موجودة" لحد ما الخدمة تتعمل لها restart
