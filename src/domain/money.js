@@ -23,16 +23,52 @@ export function methodOptionsFor(currentValue) {
 export const EXPENSE_CATEGORIES = ["كهرباء ومياه", "مشتريات ومطبخ", "صيانة", "مرتبات وحوافز", "نظافة", "أخرى"];
 
 export const HOTEL_ROW_LABEL = "فندق";
-/* "تبديل عملة" في اليومية: باقي اتردّ لنزيل أو عملة اتبدّلت لنزيل. بيتخزّن جوه hotel_rows بـ kind "fx" (نفس حساب القاعدة):
-   صرف للنزيل = مبلغ سالب بيتخصم من الإيراد ودرج الخزينة، واستلام من النزيل = مبلغ موجب. */
+/* "تبديل عملة" في اليومية: باقي اتردّ لنزيل أو عملة اتبدّلت لنزيل - كله من درج الإيرادات (الخزينة)، مش من عهدة المصاريف ومش مصروف.
+   العملية الواحدة سطر واحد في الشاشة: "استلمت" (مبلغ + عملة) و"إديت" (مبلغ + عملة)، والموظف بيكتب الرقمين على مزاجه (مفيش سعر صرف).
+   بتتخزّن جوه hotel_rows بـ kind "fx" كبندين بنفس fxId (بند لكل عملة - نفس حساب القاعدة من غير أي تغيير):
+   الاستلام = مبلغ موجب بيزوّد الدرج، والإدّى = مبلغ سالب بيتخصم من الدرج. بنود قديمة من غير fxId بتتعرض كعملية بطرف واحد. */
 export const FX_ROW_LABEL = "تبديل عملة";
 export const isFxRow = (r) => !!r && r.kind === "fx";
-export const emptyFxRow = () => ({ ...emptyLedgerRow(FX_ROW_LABEL), kind: "fx", fxDir: "out", fxAmt: "" });
 /* المبلغ اللي بيدخل الحساب من اتجاه العملية والمبلغ المكتوب (دايمًا كاش) */
 export function fxCollectionAmt(dir, amt) {
   const a = Math.abs(Number(amt) || 0);
   if (!a) return "";
   return dir === "in" ? a : -a;
+}
+const newFxId = () => "fx" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const fxSideRow = (id, dir) => ({ ...emptyLedgerRow(FX_ROW_LABEL), kind: "fx", fxId: id, fxDir: dir, fxAmt: "", collectionMethod: "كاش", collectionCurrency: "EGP" });
+/* عملية جديدة فاضية: استلمت + إديت */
+export function emptyFxOp() { const id = newFxId(); return { id, legacy: false, in: fxSideRow(id, "in"), out: fxSideRow(id, "out") }; }
+/* بنود تبديل العملة (بالترتيب) => عمليات { id, in, out } */
+export function fxOpsOf(fxRows) {
+  const ops = [], byId = new Map();
+  (fxRows || []).forEach((r, i) => {
+    const side = r.fxDir === "in" ? "in" : "out";
+    let op = r.fxId ? byId.get(r.fxId) : null;
+    if (!op || op[side]) {
+      op = { id: r.fxId || "legacy-" + i, legacy: !r.fxId, in: null, out: null };
+      if (r.fxId && !byId.has(r.fxId)) byId.set(r.fxId, op);
+      ops.push(op);
+    }
+    op[side] = r;
+  });
+  return ops;
+}
+export const fxOpsToRows = (ops) => ops.flatMap((o) => [o.in, o.out].filter(Boolean));
+/* تعديل عملية: patch = { inAmt, inCur, outAmt, outCur, desc, notes } - أي خانة مش موجودة بتفضل زي ما هي */
+export function patchFxOp(op, patch) {
+  const id = op.legacy ? newFxId() : op.id;
+  const side = (dir, row, amtKey, curKey) => {
+    const n = { ...(row || fxSideRow(id, dir)), kind: "fx", fxId: id, fxDir: dir, collectionMethod: "كاش" };
+    if (patch[amtKey] !== undefined) n.fxAmt = patch[amtKey];
+    if (patch[curKey] !== undefined) n.collectionCurrency = patch[curKey];
+    if (patch.desc !== undefined) n.collectionDesc = patch.desc;
+    if (patch.notes !== undefined) n.notes = patch.notes;
+    if (!n.collectionCurrency) n.collectionCurrency = "EGP";
+    n.collectionAmt = fxCollectionAmt(dir, n.fxAmt);
+    return n;
+  };
+  return { id, legacy: false, in: side("in", op.in, "inAmt", "inCur"), out: side("out", op.out, "outAmt", "outCur") };
 }
 export const emptyMoney = () => ({});
 /* كل عملة اتسجل ليها أي مبلغ (عهدة/تحصيل/مصاريف) في أي مكان في السجل - مش

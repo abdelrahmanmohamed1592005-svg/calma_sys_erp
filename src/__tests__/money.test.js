@@ -547,23 +547,48 @@ describe("cascadeHandover - نقل العهدة بعد تصحيح يومية ق�
 });
 
 describe("تبديل عملة في اليومية", () => {
-  it("بيدخل في إجمالي التحصيل والخزينة بس مش في تحصيل الغرف", async () => {
-    const { emptyFxRow, fxCollectionAmt, isFxRow } = await import("../domain/money");
-    const out = { ...emptyFxRow(), fxDir: "out", fxAmt: 200, collectionAmt: fxCollectionAmt("out", 200), collectionCurrency: "EGP" };
-    const inn = { ...emptyFxRow(), fxDir: "in", fxAmt: 10, collectionAmt: fxCollectionAmt("in", 10), collectionCurrency: "USD" };
-    expect(isFxRow(out)).toBe(true);
-    expect(out.collectionAmt).toBe(-200);
-    const rec = freshShiftRecord("2026-06-01", "morning", "st", "st", [{ number: 601 }], { EGP: 1000 });
+  it("عملية واحدة (استلمت/إديت) بتتخزّن بندين بنفس fxId وبتحرّك الخزينة بس مش تحصيل الغرف", async () => {
+    const { emptyFxOp, patchFxOp, fxOpsOf, fxOpsToRows, isFxRow } = await import("../domain/money");
+    // نزيل غيّر ١٠٠ يورو وخد ٤٥٠٠ جنيه، ونزيل تاني خد باقي ١٠٠ جنيه من غير ما يدفع حاجة في السطر ده
+    const swap = patchFxOp(emptyFxOp(), { inAmt: "100", inCur: "EUR", outAmt: "4500", outCur: "EGP", desc: "تغيير عملة 601" });
+    const change = patchFxOp(emptyFxOp(), { outAmt: 100 });
+    const rows = fxOpsToRows([swap, change]);
+    expect(rows).toHaveLength(4);
+    expect(rows.every(isFxRow)).toBe(true);
+    expect(rows[0]).toMatchObject({ fxId: swap.id, fxDir: "in", collectionAmt: 100, collectionCurrency: "EUR", collectionMethod: "كاش", collectionDesc: "تغيير عملة 601" });
+    expect(rows[1]).toMatchObject({ fxId: swap.id, fxDir: "out", collectionAmt: -4500, collectionCurrency: "EGP", collectionDesc: "تغيير عملة 601" });
+    expect(rows[2].collectionAmt).toBe("");
+    // بترجع نفس العمليات بالظبط
+    const back = fxOpsOf(rows);
+    expect(back.map((o) => o.id)).toEqual([swap.id, change.id]);
+    expect(back[1].out.collectionAmt).toBe(-100);
+    const rec = freshShiftRecord("2026-06-01", "morning", "st", "st", [{ number: 601 }], { EGP: 5000 });
     rec.rows[0] = { ...rec.rows[0], collectionAmt: 500, collectionMethod: "كاش", collectionCurrency: "EGP" };
-    rec.hotelRows = [...rec.hotelRows, out, inn];
+    rec.hotelRows = [...rec.hotelRows, ...rows];
     const t = computeShiftTotals(rec);
-    expect(t.totalCollections.EGP).toBe(300);
     expect(t.roomCollections.EGP).toBe(500);
     expect(t.cashRoomCollections.EGP).toBe(500);
-    expect(t.fxNet).toEqual({ EGP: -200, USD: 10 });
-    expect(t.fxOut).toEqual({ EGP: 200 });
-    expect(t.closingCash.EGP).toBe(1300);
-    expect(t.closingCash.USD).toBe(10);
+    expect(t.totalExpenses).toEqual({});
+    expect(t.fxNet).toEqual({ EUR: 100, EGP: -4600 });
+    expect(t.fxOut).toEqual({ EGP: 4600 });
+    expect(t.fxIn).toEqual({ EUR: 100 });
+    expect(t.closingCash.EGP).toBe(5000 + 500 - 4600);
+    expect(t.closingCash.EUR).toBe(100);
+  });
+  it("بند قديم (اتجاه واحد من غير fxId) بيتعرض عملية بطرف واحد، وتعديله بيدّيله fxId", async () => {
+    const { fxOpsOf, patchFxOp } = await import("../domain/money");
+    const legacy = [
+      { room: "تبديل عملة", kind: "fx", fxDir: "out", fxAmt: 200, collectionAmt: -200, collectionMethod: "كاش", collectionCurrency: "EGP" },
+      { room: "تبديل عملة", kind: "fx", fxDir: "in", fxAmt: 10, collectionAmt: 10, collectionMethod: "كاش", collectionCurrency: "USD" },
+    ];
+    const ops = fxOpsOf(legacy);
+    expect(ops).toHaveLength(2);
+    expect(ops[0].out.collectionAmt).toBe(-200);
+    expect(ops[0].in).toBeNull();
+    const p = patchFxOp(ops[0], { inAmt: 4, inCur: "USD" });
+    expect(p.legacy).toBe(false);
+    expect(p.in).toMatchObject({ fxId: p.id, collectionAmt: 4, collectionCurrency: "USD" });
+    expect(p.out).toMatchObject({ fxId: p.id, collectionAmt: -200, collectionCurrency: "EGP" });
   });
 });
 
