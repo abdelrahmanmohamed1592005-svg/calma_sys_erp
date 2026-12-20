@@ -8,24 +8,36 @@ async function users(env) {
 }
 const fxRows = async (env) => ((await env.q("select hotel_rows from shift_records"))[0]?.hotel_rows || []).filter((r) => r.kind === "fx");
 
-test("تبديل عملة: الموظف بيسجّل باقي للنزيل بالجنيه واستلام دولار - بيتخصم/يزوّد درج الخزينة وبيظهر في الإجماليات", async ({ page, env }) => {
+test("تبديل عملة / باقي: سطر واحد (استلمت/إديت) - بيزوّد/يخصم درج الإيرادات وبيظهر في الإجماليات ومش مصاريف", async ({ page, env }) => {
   await users(env);
   await page.goto("/");
   await login(page, "ahmed");
   await claimShift(page);
   await expect(page.getByTestId("fx-rows")).toBeVisible();
+  // باقي جنيه بس
   await page.getByTestId("fx-row-add").click();
-  await page.getByTestId("fx-amt-0").fill("200");
+  await page.getByTestId("fx-out-amt-0").fill("200");
   await page.getByTestId("fx-desc-0").fill("باقي غرفة 601");
+  // نزيل غيّر ١٠ دولار وخد ٤٥٠ جنيه - سطر واحد
   await page.getByTestId("fx-row-add").click();
-  await page.getByTestId("fx-dir-1").selectOption("in");
-  await page.getByTestId("fx-rows").getByTestId("fx-row-1").locator("select").nth(1).selectOption("USD");
-  await page.getByTestId("fx-amt-1").fill("10");
-  await expect(page.getByTestId("sum-fx-EGP")).toContainText("200");
-  await expect.poll(async () => (await fxRows(env)).map((r) => [Number(r.collectionAmt), r.collectionCurrency, r.collectionMethod])).toEqual([[-200, "EGP", "كاش"], [10, "USD", "كاش"]]);
-  expect((await fxRows(env))[0].collectionDesc).toBe("باقي غرفة 601");
-  // مصاريف الفندق لسه قسم لوحده ومافيهوش بنود تبديل العملة
+  await page.getByTestId("fx-in-cur-1").selectOption("USD");
+  await page.getByTestId("fx-in-amt-1").fill("10");
+  await page.getByTestId("fx-out-amt-1").fill("450");
+  await expect(page.getByTestId("fx-effect-1")).toContainText("+10 USD");
+  await expect(page.getByTestId("fx-effect-1")).toContainText("−450 EGP");
+  await expect(page.getByTestId("sum-fx-EGP")).toContainText("650");
+  await expect.poll(async () => (await fxRows(env)).filter((r) => Number(r.collectionAmt)).map((r) => [Number(r.collectionAmt), r.collectionCurrency, r.collectionMethod])).toEqual([[-200, "EGP", "كاش"], [10, "USD", "كاش"], [-450, "EGP", "كاش"]]);
+  const rows = await fxRows(env);
+  expect(rows).toHaveLength(4);
+  expect(rows[0].fxId).toBe(rows[1].fxId);
+  expect(rows[2].fxId).toBe(rows[3].fxId);
+  expect(rows[1].collectionDesc).toBe("باقي غرفة 601");
+  // مصاريف الفندق لسه قسم لوحده ومافيهوش بنود تبديل العملة، ومفيش أي مصروف اتسجّل
   await expect(page.getByTestId("hotel-rows").locator("tbody tr")).toHaveCount(1);
+  expect((await env.q("select hotel_rows from shift_records"))[0].hotel_rows.filter((r) => Number(r.expenseAmt))).toHaveLength(0);
+  // شيل العملية التانية
+  await page.getByRole("button", { name: "شيل تبديل عملة 2" }).click();
+  await expect.poll(async () => (await fxRows(env)).length).toBe(2);
 });
 
 test("المدير بيمسح كافيتيريا نزيل قديمة لسه ماتحصّلتش (بند تدريب) وبيعدّل التانية", async ({ page, env }) => {

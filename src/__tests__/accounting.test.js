@@ -216,7 +216,7 @@ describe("تبديل عملة في اليومية", () => {
   };
   it("shows up in the collections journal under its own place", () => {
     const j = collectionsJournal([fxRec]);
-    expect(j.items.filter((x) => x.where === "تبديل عملة").map((x) => x.amount)).toEqual([-500, 10]);
+    expect(j.items.filter((x) => x.where === "تبديل عملة والبواقي").map((x) => x.amount)).toEqual([-500, 10]);
   });
   it("sums per currency and per side", () => {
     expect(fxTotals([fxRec])).toEqual({ net: { EGP: -500, USD: 10 }, out: { EGP: 500 }, in: { USD: 10 } });
