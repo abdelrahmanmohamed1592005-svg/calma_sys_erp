@@ -21,7 +21,7 @@ for (const [hid, hname, room, firstRoom] of HOTELS) {
       await users(env);
       const id = await env.seedBooking({ room, guest: "Cafe Guest", nights: 1, price: 100, total: 100, extras: { laundry: 0, cafeteria: 40, tours: 0, pickup: 0 } });
       await env.seedShift("ahmed", { hotel: hid });
-      await env.seedShift("sara", { hotel: 1, key: myShiftKey() === "morning" ? "evening" : "morning" });
+      await env.seedShift("sara", { hotel: 1 });   // نفس الشيفت الحالي في Calma (شيفت معاده خلص من أكتر من ساعتين بيتقفل لوحده)
       await page.goto("/");
       await login(page, "ahmed");
       await expect(tab(page, hname)).toHaveAttribute("aria-selected", "true");        // فندقه بيتفتح لوحده

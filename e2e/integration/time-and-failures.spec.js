@@ -12,8 +12,14 @@ const rec = async (env, who) => (await env.q("select * from shift_records where 
 const today = () => cairoDate(0);
 const yesterday = () => cairoDate(-1);
 
+// الاختبارات دي بتغيّر ساعة المتصفح بس، لكن القفل التلقائي (ساعتين بعد معاد الشيفت) بيمشي بساعة السيرفر الحقيقية.
+// بنطوّل مدته هنا عشان ساعة السيرفر ماتتدخلش في سيناريوهات ساعة المتصفح - والقفل نفسه ليه اختبار بالساعة الحقيقية تحت.
+test.beforeEach(async ({ env }) => {
+  await env.q("insert into calma_limits values ('shift_auto_close_minutes', 100000) on conflict (key) do update set value = excluded.value");
+});
+
 test.describe("الأوفر تايم", () => {
-  test("مفيش قفل بالساعة: بعد معاد الشيفت بكتير (حتى بعد نص الليل) الشيفت فاضل مفتوح والموظف بيعدّل ويحصّل لحد ما يقفله بنفسه", async ({ page, env }) => {
+  test("الأوفر تايم في الواجهة: بعد معاد الشيفت (حتى بعد نص الليل) الشاشة مابتقفلش الشيفت، والموظف بيعدّل ويحصّل لحد ما يتقفل", async ({ page, env }) => {
     await users(env);
     await env.seedBooking({ room: 601, guest: "Overtime Guest", nights: 1, price: 100 });
     await env.seedShift("ahmed", { key: "morning", day: today() });
@@ -27,7 +33,7 @@ test.describe("الأوفر تايم", () => {
     await waitLedgerSaved(page);
     expect(Number((await rec(env, "ahmed")).rows.find((r) => r.room === 602).collectionAmt)).toBe(15);
 
-    // 23:30: لسه مفتوح ومفيش إقفال تلقائي
+    // 23:30: الواجهة نفسها مابتقفلش الشيفت بساعة المتصفح
     await setCairoTime(page, 23, 30);
     await page.reload();
     await goTab(page, "لوحة الغرف");

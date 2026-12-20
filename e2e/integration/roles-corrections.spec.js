@@ -146,7 +146,7 @@ test("مدير الشيفت: اليومين اللي فاتوا بكل شيفت�
   expect((await env.q("select currency from bookings where id = $1", [b]))[0].currency).toBe("USD");
 });
 
-test("قفل تلقائي: شيفت فضل مفتوح أكتر من ٢٤ ساعة بعد معاده بيتقفل لوحده وأرقامه بتتحسب، والتنبيه الأحمر اتشال", async ({ page, env }) => {
+test("قفل تلقائي: شيفت فضل مفتوح أكتر من ساعتين بعد معاده بيتقفل لوحده وأرقامه بتتحسب، والتنبيه الأحمر اتشال", async ({ page, env }) => {
   await users(env);
   await env.seedShift("sara", { day: cairoDate(-3), key: "evening", closed: false, handover: { EGP: 50 }, collections: [{ room: 601, amount: 200, currency: "EGP" }] });
   await page.goto("/");

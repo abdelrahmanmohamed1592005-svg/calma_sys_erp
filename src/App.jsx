@@ -192,12 +192,22 @@ export default function App() {
     setSchemaState({ ok: null }); loadedOnce.current = false; setJump(null); setPaletteOpen(false);
   }, [currentProfile?.id]);
 
+  // القفل التلقائي بعد ساعتين من نهاية معاد الشيفت: بنسأل السيرفر كل ٥ دقايق والتطبيق مفتوح، ولو اتقفل شيفت الشاشات بتتحدّث
+  useEffect(() => {
+    if (!currentProfile) return undefined;
+    const id = setInterval(async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if ((await autoCloseStaleShifts()) > 0) setDataVersion((v) => v + 1);
+    }, 5 * 60 * 1000);
+    return () => clearInterval(id);
+  }, [currentProfile]);
+
   useEffect(() => {
     if (!currentProfile) return undefined;
     let cancelled = false;
     const seqAtStart = mutationSeq.current;
     (async () => {
-      // شيفت فضل مفتوح أكتر من ٢٤ ساعة بعد معاده: بيتقفل لوحده على السيرفر (مرة مع أول تحميل)
+      // شيفت فضل مفتوح أكتر من ساعتين بعد معاده: بيتقفل لوحده على السيرفر (مع أول تحميل، وبعدها كل ٥ دقايق تحت)
       if (!autoClosedRef.current) { autoClosedRef.current = true; await autoCloseStaleShifts(); }
       const [r, o, b, a, h] = await Promise.all([getRooms(), getRoomOverrides(), getBookings(), getActivity(), getHotels()]);
       if (cancelled) return;

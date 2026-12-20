@@ -6270,7 +6270,34 @@ begin
   end if;
 end $$;
 
-create or replace function calma_schema_version() returns int language sql immutable as $$ select 79 $$;
+-- ٨٠) قفل تلقائي (قرار المالك): أي شيفت مفتوح عدّى ساعتين على نهاية معاده بيتقفل لوحده بأرقامه
+--     (المدة بالدقايق في calma_limits 'shift_auto_close_minutes'، الافتراضي ١٢٠) - الأرقام والإقفال على السيرفر
+create or replace function calma_auto_close_stale_shifts()
+returns integer language plpgsql security definer set search_path = public as $$
+declare sr shift_records%rowtype; t jsonb; n int := 0;
+begin
+  if auth.uid() is not null and not is_active_user() then return 0; end if;
+  perform set_config('calma.currency_fix', '1', true);       -- إقفال من السيستم نفسه (مش من موظف)
+  for sr in select * from shift_records where closed = false and now() >= calma_shift_end(date, shift_key) + make_interval(mins => calma_limit('shift_auto_close_minutes', 120))
+    order by date, calma_shift_ord(shift_key) for update skip locked
+  loop
+    t := calma_record_totals(sr.rows, sr.cafeteria, sr.cafeteria_rows, sr.hotel_rows, sr.handover, sr.method_handover, sr.expense_float, sr.expense_handover, sr.expense_received);
+    update shift_records set closed = true, closed_by = 'إقفال تلقائي', closed_at = now(),
+      total_expenses = t -> 'total_expenses', total_collections = t -> 'total_collections', cash_collections = t -> 'cash_collections',
+      by_method_currency = t -> 'by_method_currency', by_category = t -> 'by_category', closing_cash = t -> 'closing_cash', method_closing = t -> 'method_closing', expense_closing = t -> 'expense_closing'
+    where hotel_id = sr.hotel_id and date = sr.date and shift_key = sr.shift_key;
+    insert into activity_log(action, hotel_id) values ('إقفال تلقائي لشيفت ' || case sr.shift_key when 'morning' then 'الصباحي' when 'evening' then 'المسائي' else 'الليلي' end
+      || ' يوم ' || sr.date || ' (' || coalesce(sr.staff_name, '') || ') - فضل مفتوح أكتر من ساعتين بعد معاده', sr.hotel_id);
+    n := n + 1;
+  end loop;
+  perform set_config('calma.currency_fix', '', true);
+  return n;
+end;
+$$;
+revoke all on function calma_auto_close_stale_shifts() from public, anon;
+grant execute on function calma_auto_close_stale_shifts() to authenticated;
+
+create or replace function calma_schema_version() returns int language sql immutable as $$ select 80 $$;
 revoke all on function calma_schema_version() from public, anon;
 grant execute on function calma_schema_version() to authenticated;
 -- PostgREST بيحمّل الدوال الجديدة في الـ cache؛ من غير ده ممكن تفضل "مش موجودة" لحد ما الخدمة تتعمل لها restart
