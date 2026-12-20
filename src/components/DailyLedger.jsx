@@ -467,7 +467,7 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
             }
           }
         }
-        // مفيش إقفال تلقائي بالوقت (قرار المالك): الشيفت بيفضل مفتوح لحد ما صاحبه يقفله أو الشيفت اللي بعده يبدأ
+        // الشيفت بيتقفل لما صاحبه يقفله، أو الشيفت اللي بعده يبدأ، أو لوحده بعد ساعتين من نهاية معاده (calma_auto_close_stale_shifts)
         if (cancelled) return;
         setMyShiftKey(sk); setRecord(rec); setPrevClosing(prev.data?.cash || null); setPrevMethodClosing(prev.data?.method || null);
       } else { setMyShiftKey(null); setRecord(null); }

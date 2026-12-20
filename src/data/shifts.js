@@ -236,7 +236,7 @@ export async function getShiftRecordsInRange(fromDate, toDate, hotelId) {
   return data.map(shiftFromRow).sort((a, b) => (a.date === b.date ? (a.hotelId - b.hotelId || order[a.shiftKey] - order[b.shiftKey]) : a.date < b.date ? -1 : 1));
 }
 
-/* قفل تلقائي: أي شيفت فضل مفتوح أكتر من ٢٤ ساعة بعد معاده بيتقفل على السيرفر (أرقامه بتتحسب هناك) - بترجّع العدد */
+/* قفل تلقائي: أي شيفت فضل مفتوح أكتر من ساعتين بعد معاده بيتقفل على السيرفر (أرقامه بتتحسب هناك) - بترجّع العدد */
 export async function autoCloseStaleShifts() {
   const { data, error } = await supabase.rpc("calma_auto_close_stale_shifts");
   return error ? 0 : Number(data) || 0;

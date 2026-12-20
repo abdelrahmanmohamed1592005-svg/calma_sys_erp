@@ -203,14 +203,21 @@ reset role;
 -- الجيست يدفع أكتر من اللي عليه عادي (قرار المالك)
 select t.pass('OV1 دفعة أكبر من المتبقي بكتير', t.pay('hs1', 'H3c', 5000));
 select t.chk('OV1 المدفوع أكبر من الإجمالي', (select amount_paid > booking_hotel_total(b) from bookings b where id = (select id from t.ids where name = 'H3c')));
--- القفل التلقائي: شيفت فضل مفتوح أكتر من ٢٤ ساعة بعد معاده
+-- القفل التلقائي: شيفت فضل مفتوح أكتر من ساعتين بعد معاده
 select t.pass('AC1 شيفت مفتوح من ٣ أيام', t.maint_sql($q$insert into shift_records(hotel_id, date, shift_key, staff_name, staff_username, rows, handover, closed)
   values (1, hotel_today() - 3, 'morning', 'hs1', 'hs1', '[{"room": 601, "collectionAmt": 100, "collectionCurrency": "EGP", "collectionMethod": "كاش"}]'::jsonb, '{"EGP": 20}'::jsonb, false)
   on conflict (hotel_id, date, shift_key) do update set closed = false, rows = excluded.rows, handover = excluded.handover$q$));
 select t.chk('AC1 اتقفل لوحده', (select calma_auto_close_stale_shifts() from (select t.as_user('st1')) x) >= 1);
 reset role;
 select t.chk('AC1 مقفول وأرقامه متحسبة', (select closed and closed_by = 'إقفال تلقائي' and calma_num(closing_cash ->> 'EGP') = 120 from shift_records where hotel_id = 1 and date = hotel_today() - 3 and shift_key = 'morning'));
-select t.chk('AC1 الشيفت الشغال دلوقتي مااتقفلش', exists (select 1 from shift_records where hotel_id = 1 and date >= hotel_today() - 1 and closed = false));
+-- ساعتين بس (مش ٢٤): صباحي امبارح خلص الساعة ٤ العصر امبارح (أكتر من ٨ ساعات) فبيتقفل، وشيفت لسه معاده ماخلصش لأ
+select t.pass('AC2 صباحي امبارح مفتوح + صباحي بكرة مفتوح', t.maint_sql($q$insert into shift_records(hotel_id, date, shift_key, staff_name, staff_username, rows, handover, closed)
+  values (2, hotel_today() - 1, 'morning', 'hs1', 'hs1', '[]'::jsonb, '{"EGP": 0}'::jsonb, false), (2, hotel_today() + 1, 'morning', 'hs1', 'hs1', '[]'::jsonb, '{"EGP": 0}'::jsonb, false)$q$));
+select t.chk('AC2 القفل التلقائي اشتغل', (select calma_auto_close_stale_shifts() from (select t.as_user('st1')) x) >= 1);
+reset role;
+select t.chk('AC2 صباحي امبارح اتقفل (عدّى ساعتين على معاده)', (select closed and closed_by = 'إقفال تلقائي' from shift_records where hotel_id = 2 and date = hotel_today() - 1 and shift_key = 'morning'));
+select t.chk('AC2 شيفت معاده لسه ماخلصش مااتقفلش', (select not closed from shift_records where hotel_id = 2 and date = hotel_today() + 1 and shift_key = 'morning'));
+select t.pass('AC2 تنظيف', t.maint_sql($q$delete from shift_records where hotel_id = 2 and date = hotel_today() + 1 and shift_key = 'morning' and staff_username = 'hs1'$q$));
 -- حماية سعر الصرف في اليومية: مقابل غلط مرفوض
 select t.reject('FX1 صف بسعر صرف مقابله غلط مرفوض', t.maint_sql($q$update shift_records set rows = rows || '[{"room": 601, "bookingId": "x", "collectionAmt": 108, "collectionCurrency": "EGP", "fxRate": 54, "fxBookingCurrency": "USD", "fxCovered": 50}]'::jsonb
   where hotel_id = 1 and date = hotel_today() and shift_key = 'evening'$q$), 'مش مطابق');
