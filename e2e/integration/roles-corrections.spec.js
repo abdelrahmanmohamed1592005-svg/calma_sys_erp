@@ -118,15 +118,19 @@ test("مدير الشيفت: تاباته، يصحّح يومية النهارد
   expect((await env.q("select active from profiles where username = 'ahmed'"))[0].active).toBe(true);
 });
 
-test("مدير الشيفت: الليلي اللي قبل يومه بيتصحّح، والمسائي اللي قبله لأ - وتغيير عملة حجز ليه تحصيل في شيفت مقفول منه هو أو المطوّر بس", async ({ env }) => {
+test("مدير الشيفت: اليومين اللي فاتوا بكل شيفتاتهم بيتصحّحوا، واللي قبلهم لأ - وتغيير عملة حجز ليه تحصيل في شيفت مقفول منه هو أو المطوّر بس", async ({ env }) => {
   await users(env);
-  const prev = addDaysStr(shiftDay(), -1);
+  const prev = addDaysStr(shiftDay(), -1), prev2 = addDaysStr(shiftDay(), -2), prev3 = addDaysStr(shiftDay(), -3);
   await env.seedShift("ahmed", { day: prev, key: "night", closed: true, handover: { EGP: 0 }, closingCash: { EGP: 0 } });
-  await env.seedShift("sara", { day: prev, key: "evening", closed: true, handover: { EGP: 0 }, closingCash: { EGP: 0 } });
+  await env.seedShift("sara", { day: prev2, key: "morning", closed: true, handover: { EGP: 0 }, closingCash: { EGP: 0 } });
+  await env.seedShift("sara", { day: prev3, key: "evening", closed: true, handover: { EGP: 0 }, closingCash: { EGP: 0 } });
   const ok = await env.api("mona", "POST", "/rest/v1/rpc/correct_shift_record", { p_hotel: 1, p_date: prev, p_key: "night", p_expected: null, p_record: { shift_notes: "مراجعة" } });
   expect(ok.status).toBeLessThan(300);
   expect((await rec(env, prev, "night")).shift_notes).toBe("مراجعة");
-  const denied = await env.api("mona", "POST", "/rest/v1/rpc/correct_shift_record", { p_hotel: 1, p_date: prev, p_key: "evening", p_expected: null, p_record: { shift_notes: "x" } });
+  const ok2 = await env.api("mona", "POST", "/rest/v1/rpc/correct_shift_record", { p_hotel: 1, p_date: prev2, p_key: "morning", p_expected: null, p_record: { shift_notes: "مراجعة ٢" } });
+  expect(ok2.status).toBeLessThan(300);
+  expect((await rec(env, prev2, "morning")).shift_notes).toBe("مراجعة ٢");
+  const denied = await env.api("mona", "POST", "/rest/v1/rpc/correct_shift_record", { p_hotel: 1, p_date: prev3, p_key: "evening", p_expected: null, p_record: { shift_notes: "x" } });
   expect(denied.status).toBeGreaterThanOrEqual(400);
 
   // تحصيل في شيفت مقفول: مدير الحجوزات مرفوض، والموظف مرفوض

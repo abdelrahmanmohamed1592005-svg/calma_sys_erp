@@ -31,8 +31,11 @@ function aggregateShifts(records) {
   const byMethodCurrency = {}, byCategory = {};
   const flaggedShifts = [];
   const cafeteria = emptyMoney();      // الكافيتيريا (نزلاء + استاف) مفصولة عن فلوس الغرف في الإجماليات
+  const fx = emptyMoney();             // تبديل العملة (باقي/صرف للنزلاء) - داخل في إجمالي التحصيل وبيقلّله
   records.forEach((r) => {
-    addMoneyInto(cafeteria, computeShiftTotals(r).cafeteriaCollections || {});
+    const live = computeShiftTotals(r);
+    addMoneyInto(cafeteria, live.cafeteriaCollections || {});
+    addMoneyInto(fx, live.fxNet || {});
     const t = r.closed && r.totalCollections && r.byMethodCurrency ? { totalExpenses: r.totalExpenses, totalCollections: r.totalCollections, cashCollections: r.cashCollections, byMethodCurrency: r.byMethodCurrency, byCategory: r.byCategory } : computeShiftTotals(r);
     addMoneyInto(totalExpenses, t.totalExpenses || {});
     addMoneyInto(totalCollections, t.totalCollections || {});
@@ -43,7 +46,7 @@ function aggregateShifts(records) {
   });
   const netCash = emptyMoney();
   currencyKeysOf(totalCollections, totalExpenses).forEach((c) => { netCash[c] = (totalCollections[c] || 0) - (totalExpenses[c] || 0); });
-  return { totalExpenses, totalCollections, cashCollections, byMethodCurrency, byCategory, flaggedShifts, netCash, cafeteria };
+  return { totalExpenses, totalCollections, cashCollections, byMethodCurrency, byCategory, flaggedShifts, netCash, cafeteria, fx };
 }
 
 function aggregateBookings(bookings, fromDate, toDate, journaledIds) {
@@ -253,6 +256,7 @@ export function ReportsPanel({ rooms: hotelRoomsProp, bookings: hotelBookingsPro
     let txt = `تقرير ${reportTitleName}\n${rangeMode === "day" ? `${arabicWeekday(date)} ${arabicDateLong(date)}` : `من ${fromDate} إلى ${toDate}`}\n\n`;
     if (rangeMode === "day") { dayHotels.forEach((h) => SHIFTS.forEach((s) => { const r = dayRecord(h.id, s.key); const lbl = group ? `${h.name} - ${s.label}` : s.label; if (!r) { txt += `${lbl}: لا يوجد سجل\n`; return; } const t = r.closed ? r : computeShiftTotals(r); txt += `${lbl} (${r.staffName}) — ${r.closed ? "مقفول" : "مفتوح"}\nتحصيل: ${moneyLine(t.totalCollections)} | مصاريف: ${moneyLine(t.totalExpenses)} | رصيد الخزينة: ${moneyLine(t.closingCash)}\n`; if (r.flagged) txt += `تنبيه متابعة: ${r.shiftNotes || "—"}\n`; txt += `\n`; })); }
     txt += `إجمالي التحصيل: ${moneyLine(combinedTotalCollections)}\nإجمالي المصاريف: ${moneyLine(agg.totalExpenses)}\nصافي التحصيل بعد المصاريف: ${moneyLine(agg.netCash)}\n`;
+    if (currencyKeysOf(agg.fx).some((c) => Number(agg.fx[c]))) txt += `منه تبديل عملة (باقي/صرف للنزلاء): ${moneyLine(agg.fx)}\n`;
     allMethods.forEach((m) => { const obj = combinedByMethodCurrency[m]; if (obj && currencyKeysOf(obj).length) txt += `  - ${m}: ${moneyLine(obj)}\n`; });
     txt += `إيراد الحجوزات الأونلاين: ${moneyLine(bAgg.grossRevenue)}\nنسبة الإشغال: ${avgOccupancy}%`;
     if (staffOpen.length) txt += `\nاستاف عليهم فلوس للكافيتيريا: ${staffOpen.map((g) => `${g.name} ${fmt(g.owed)} ${g.currency}`).join("، ")}`;
@@ -384,6 +388,14 @@ export function ReportsPanel({ rooms: hotelRoomsProp, bookings: hotelBookingsPro
                   {staffOpen.map((g) => <div key={g.name + g.currency} style={{ fontSize: 13, display: "flex", justifyContent: "space-between", borderBottom: "1px solid var(--hair)", padding: "3px 0" }}><span>{g.name} <span style={{ color: "var(--muted)", fontSize: 12 }}>({g.count} استهلاك)</span></span><b style={{ color: "var(--rust)" }}>{fmt(g.owed)} {g.currency}</b></div>)}
                 </div>
               )}
+            </div>
+          )}
+
+          {currencyKeysOf(agg.fx).some((c) => Number(agg.fx[c])) && (
+            <div className="cx-card" data-testid="report-fx" style={{ padding: 12, marginBottom: 14 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 4 }}>تبديل عملة (باقي / صرف للنزلاء)</div>
+              <div style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 6 }}>داخل في إجمالي التحصيل ورصيد الخزينة - السالب اتصرف للنزلاء واتخصم من الإيراد.</div>
+              <div style={{ fontWeight: 800 }}><MoneyLines obj={agg.fx} /></div>
             </div>
           )}
 

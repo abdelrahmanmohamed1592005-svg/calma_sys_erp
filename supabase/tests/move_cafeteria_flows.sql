@@ -158,7 +158,7 @@ select t.pass('M7 نقل', t.mv('res1', 'M7', 602));
 select t.eqn('M7 الكودين بقوا على 602', (select count(*) from booking_guests where booking_id = (select id from t.ids where name = 'M7') and room = 602), 2);
 select t.eqn('M7 مفيش كود على 601', (select count(*) from booking_guests where booking_id = (select id from t.ids where name = 'M7') and room = 601), 0);
 select t.pass('M7 نزيل تاني في نفس يوم الدخول (نفس الشهر دايمًا)', t.ins('st1', 'M7b', 609, 210, 212, 100, 200));
-select t.reject('M7 كود نفس الشهر مكرر لنزيل تاني مرفوض', t.upd('res1', 'M7b', 'pax = 1, guest_codes = ''["K7A"]''::jsonb'), 'مستخدم');
+select t.pass('M7 نفس الكود لنزيل تاني مسموح (الأكواد حرّة)', t.upd('res1', 'M7b', 'pax = 1, guest_codes = ''["K7A"]''::jsonb'));
 select t.reject('M7 الموظف مايعدّلش الغرفة مباشرة', t.upd('st1', 'M7', 'room = 603'), 'تعديل بيانات الحجز الأساسية');
 select t.reject('M7 مدير الحجوزات: الحجز المزدوج بتعديل مباشر لسه ممنوع', t.upd('res1', 'M5c', 'room = 611'), 'bookings_no_overlap');
 
@@ -342,5 +342,47 @@ select t.pass('SD1 الموظف يصحّح شيفت مقفول النهارده'
   (select shift_key from shift_records where hotel_id = 1 and closed and date >= calma_shift_day() order by date limit 1))));
 select t.reject('SD1 الموظف مايصحّحش شيفت يوم فات', t.try('st1', format($q$select correct_shift_record(1, %L, 'evening', null, '{"shift_notes": "x"}'::jsonb)$q$,
   (select date - 4 from t.cc6))), 'مش من صلاحيتك');
+-- مدير الشيفت: النهارده + اليومين اللي فاتوا بكل شيفتاتهم، واللي قبلهم لأ
+insert into auth.users(id, email) values (gen_random_uuid(), 'sm1@calma.internal');
+insert into profiles(id, username, name, role) select id, 'sm1', 'sm1', 'shift_manager' from auth.users where email = 'sm1@calma.internal';
+select t.pass('SD2 شيفتات قديمة للتجربة', t.maint_sql($q$insert into shift_records(hotel_id, date, shift_key, staff_name, staff_username, rows, handover, closed)
+  select 1, calma_shift_day() - d, k, 'st1', 'st1', '[]'::jsonb, '{}'::jsonb, true from unnest(array[2, 3]) d, unnest(array['morning', 'evening']) k
+  on conflict (hotel_id, date, shift_key) do update set closed = true$q$));
+select t.pass('SD2 مدير الشيفت يصحّح الصباحي من يومين', t.try('sm1', $q$select correct_shift_record(1, calma_shift_day() - 2, 'morning', null, '{"shift_notes": "تصحيح مدير"}'::jsonb)$q$));
+select t.pass('SD2 مدير الشيفت يصحّح المسائي من يومين', t.try('sm1', $q$select correct_shift_record(1, calma_shift_day() - 2, 'evening', null, '{"shift_notes": "تصحيح مدير"}'::jsonb)$q$));
+select t.reject('SD2 مدير الشيفت مايصحّحش من ٣ أيام', t.try('sm1', $q$select correct_shift_record(1, calma_shift_day() - 3, 'morning', null, '{"shift_notes": "x"}'::jsonb)$q$), 'مش من صلاحيتك');
+select t.reject('SD2 الموظف مايصحّحش من يومين', t.try('st1', $q$select correct_shift_record(1, calma_shift_day() - 2, 'evening', null, '{"shift_notes": "x"}'::jsonb)$q$), 'مش من صلاحيتك');
+select t.pass('SD2 تنظيف شيفتات التجربة', t.maint_sql($q$delete from shift_records where hotel_id = 1 and date in (calma_shift_day() - 2, calma_shift_day() - 3) and shift_key in ('morning', 'evening') and staff_username = 'st1' and rows = '[]'::jsonb$q$));
 select t.reject('SD1 الموظف مايعدّلش شيفت مقفول النهارده مباشر (من غير التصحيح)', t.dml('st1', format($q$update shift_records set shift_notes = 'مباشر' where hotel_id = 1 and closed and date = %L$q$,
   (select date from shift_records where hotel_id = 1 and closed and date >= calma_shift_day() order by date limit 1))), '');
+
+-- ٧٨) تبديل عملة في اليومية: بنود kind=fx جوه hotel_rows - الصرف للنزيل (سالب) بيقلّل التحصيل ورصيد الخزينة بعملته، والاستلام بيزوّد
+select t.chk('FX1 صرف ٥٠٠ جنيه واستلام ١٠ دولار في رصيد الخزينة', calma_money_same(
+  calma_shift_totals('[]'::jsonb, '{}'::jsonb, '[]'::jsonb,
+    '[{"room":"تبديل عملة","kind":"fx","fxDir":"out","fxAmt":500,"collectionAmt":-500,"collectionMethod":"كاش","collectionCurrency":"EGP"},
+      {"room":"تبديل عملة","kind":"fx","fxDir":"in","fxAmt":10,"collectionAmt":10,"collectionMethod":"كاش","collectionCurrency":"USD"}]'::jsonb,
+    '{"EGP":1000}'::jsonb, '{}'::jsonb) -> 'closing_cash', '{"EGP":500,"USD":10}'::jsonb));
+select t.chk('FX1 إجمالي التحصيل اتخصم منه الباقي', calma_money_same(
+  calma_shift_totals('[{"room":601,"collectionAmt":800,"collectionMethod":"كاش","collectionCurrency":"EGP"}]'::jsonb, '{}'::jsonb, '[]'::jsonb,
+    '[{"room":"تبديل عملة","kind":"fx","collectionAmt":-300,"collectionMethod":"كاش","collectionCurrency":"EGP"}]'::jsonb, '{}'::jsonb, '{}'::jsonb) -> 'total_collections', '{"EGP":500}'::jsonb));
+select t.eqn('FX2 نظام عهدة المصاريف: الباقي بيتخصم من رصيد الخزينة مش من عهدة المصاريف',
+  calma_num(calma_record_totals('[]'::jsonb, '{}'::jsonb, '[]'::jsonb,
+    '[{"room":"تبديل عملة","kind":"fx","collectionAmt":-300,"collectionMethod":"كاش","collectionCurrency":"EGP"}]'::jsonb,
+    '{"EGP":1000}'::jsonb, '{}'::jsonb, true, '{}'::jsonb, '{"EGP":200}'::jsonb) -> 'closing_cash' ->> 'EGP'), 700);
+
+-- ٧٨) المدير بيمسح كافيتيريا نزيل قديمة لسه ماتحصّلتش (بند تدريب)، والموظف لأ لو الحجز خلص من أكتر من ٧ أيام
+select t.pass('GC1 حجز قديم عليه كافيتيريا بالدولار', t.maint_sql($q$insert into bookings(room, guest_name, checkin, checkout, price_night, total_room, pax, currency, source, other_charges)
+  values (612, 'GC1', hotel_today() - 60, hotel_today() - 58, 50, 100, 1, 'EGP', 'مباشر', '{"USD":{"cafeteria":35}}'::jsonb)$q$));
+insert into t.ids select 'GC1', id from bookings where guest_name = 'GC1';
+select t.reject('GC1 الموظف مايعدّلش حجز خلص من زمان', t.upd('st1', 'GC1', $q$other_charges = '{"USD":{"cafeteria":0}}'::jsonb$q$), '٧ أيام');
+select t.reject('GC1 مدير الشيفت من غير شيفت في الفندق مايعدّلش الحجز مباشرة', t.upd('sm1', 'GC1', $q$other_charges = '{"USD":{"cafeteria":0}}'::jsonb$q$), 'فندق شيفتك');
+select t.reject('GC1 الموظف مايستخدمش دالة المدير', t.try('st1', $q$select manager_set_guest_services((select id from bookings where guest_name = 'GC1'), '{}'::jsonb, '{"USD":{"cafeteria":0}}'::jsonb)$q$), 'صلاحية مدير الشيفت');
+select t.reject('GC1 مبلغ سالب مرفوض', t.try('sm1', $q$select manager_set_guest_services((select id from bookings where guest_name = 'GC1'), '{}'::jsonb, '{"USD":{"cafeteria":-5}}'::jsonb)$q$), 'صفر أو أكتر');
+select t.pass('GC1 مدير الشيفت يمسح الكافيتيريا (حتى من غير شيفت في الفندق)', t.try('sm1', $q$select manager_set_guest_services((select id from bookings where guest_name = 'GC1'), '{"laundry": 20}'::jsonb, '{"USD":{"cafeteria":0}}'::jsonb)$q$));
+select t.eqn('GC1 المغسلة اتعدّلت', (select calma_num(extras ->> 'laundry') from bookings where guest_name = 'GC1'), 20);
+select t.eqn('GC1 الكافيتيريا بقت صفر', (select calma_num(other_charges -> 'USD' ->> 'cafeteria') from bookings where guest_name = 'GC1'), 0);
+-- الكافيتيريا اللي اتحصّل منها جزء ماتقلّش عن المدفوع
+select t.pass('GC2 كافيتيريا اتحصّل منها ١٠', t.maint_sql($q$update bookings set extras = extras || '{"cafeteria": 50, "cafeteriaPaid": 10}'::jsonb where guest_name = 'GC1'$q$));
+select t.reject('GC2 أقل من المحصّل مرفوض', t.try('sm1', $q$select manager_set_guest_services((select id from bookings where guest_name = 'GC1'), '{"cafeteria": 5}'::jsonb, '{}'::jsonb)$q$), 'ماتقلّش');
+select t.pass('GC2 المسح = قد المحصّل', t.try('sm1', $q$select manager_set_guest_services((select id from bookings where guest_name = 'GC1'), '{"cafeteria": 10}'::jsonb, '{}'::jsonb)$q$));
+select t.eq('GC2 المحصّل فضل زي ما هو', (select extras ->> 'cafeteriaPaid' from bookings where guest_name = 'GC1'), '10');

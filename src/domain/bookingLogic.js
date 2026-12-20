@@ -146,17 +146,6 @@ export function guestCodeEntries(b) {
     .map((code, i) => ({ seq: i + 1, code: String(code || "").trim() }))
     .filter((g) => g.code);
 }
-/* أول تكرار جوه نفس الحجز (من غير حساسية لحالة الحروف) أو null */
-export function duplicateGuestCode(codes) {
-  const seen = new Set();
-  for (const c of codes || []) {
-    const k = String(c || "").trim().toUpperCase();
-    if (!k) continue;
-    if (seen.has(k)) return String(c).trim();
-    seen.add(k);
-  }
-  return null;
-}
 /* كل مرة الكود ده اتسجّل: [{code, seq, booking}] (الأحدث أولاً) - نزيل راجع بيطلّع كل غرفه */
 export function findGuestCodeHits(bookings, query) {
   const q = String(query || "").trim().toLowerCase();
@@ -166,25 +155,3 @@ export function findGuestCodeHits(bookings, query) {
     .sort((a, b) => String(b.booking.checkin).localeCompare(String(a.booking.checkin)));
 }
 
-/* الكود فريد جوه الشهر (شهر تاريخ الدخول) - زي قاعدة البيانات بالظبط: بيرجّع أول كود من codes
-   مستخدم في حجز تاني في نفس الشهر {code, room, guestName} أو null. */
-const monthKey = (d) => String(d || "").slice(0, 7);
-export function findGuestCodeConflict(bookings, codes, checkin, excludeId) {
-  const wanted = new Set((codes || []).map((c) => String(c || "").trim().toUpperCase()).filter(Boolean));
-  if (!wanted.size) return null;
-  for (const b of bookings || []) {
-    if (b.id === excludeId || b.status === "ملغي" || monthKey(b.checkin) !== monthKey(checkin)) continue;
-    const hit = guestCodeEntries(b).find((g) => wanted.has(g.code.toUpperCase()));
-    if (hit) return { code: hit.code, room: b.room, guestName: b.guestName };
-  }
-  return null;
-}
-/* الرقم التالي المتاح الشهر ده (أكبر كود رقمي في الشهر + 1) - العداد بيبدأ من ١ كل شهر */
-export function nextGuestNumber(bookings, checkin, excludeId) {
-  let max = 0;
-  for (const b of bookings || []) {
-    if (b.id === excludeId || b.status === "ملغي" || monthKey(b.checkin) !== monthKey(checkin)) continue;
-    for (const g of guestCodeEntries(b)) if (/^\d+$/.test(g.code)) max = Math.max(max, Number(g.code));
-  }
-  return max + 1;
-}

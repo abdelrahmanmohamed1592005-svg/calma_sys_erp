@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, expenseLedger, collectionsJournal, cashBook, expenseFloatBook, incomeStatement, toCSV } from "../domain/accounting";
+import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, cancellationsAndRefunds, expenseLedger, collectionsJournal, cashBook, expenseFloatBook, incomeStatement, fxTotals, toCSV } from "../domain/accounting";
 
 const bk = (o) => ({ id: o.id || Math.random().toString(36), currency: "EGP", status: "مؤكد", source: "مباشر", totalRoom: 0, amountPaid: 0, extras: {}, paymentDetails: {}, ...o });
 
@@ -141,7 +141,13 @@ describe("shift ledgers", () => {
   it("builds a simple income statement", () => {
     const rev = accrualRevenue([bk({ checkin: "2026-06-01", checkout: "2026-06-02", totalRoom: 1000 })], "2026-06-01", "2026-06-01");
     const is = incomeStatement(rev, expenseLedger(records));
-    expect(is.EGP).toEqual({ revenue: 1000, expenses: 50, net: 950, margin: 95 });
+    expect(is.EGP).toEqual({ revenue: 1000, fx: 0, expenses: 50, net: 950, margin: 95 });
+  });
+  it("deducts currency exchange (change given to guests) from revenue", () => {
+    const rev = accrualRevenue([bk({ checkin: "2026-06-01", checkout: "2026-06-02", totalRoom: 1000 })], "2026-06-01", "2026-06-01");
+    const is = incomeStatement(rev, expenseLedger(records), { EGP: -200, USD: 10 });
+    expect(is.EGP).toEqual({ revenue: 800, fx: -200, expenses: 50, net: 750, margin: 93.8 });
+    expect(is.USD.revenue).toBe(10);
   });
 });
 
@@ -196,5 +202,27 @@ describe("electronic and online payments with their details", () => {
     expect(e.online).toHaveLength(2);
     expect(e.online[0]).toMatchObject({ platform: "Booking.com", amount: 2000, ref: "BK-77", nights: 2 });
     expect(e.byPlatform.find((p) => p.platform === "Expedia").total.USD).toBe(80);
+  });
+});
+
+describe("تبديل عملة في اليومية", () => {
+  const fxRec = {
+    date: "2026-06-01", shiftKey: "morning", staffName: "st", handover: { EGP: 1000, USD: 0 }, rows: [], cafeteria: {}, cafeteriaRows: [],
+    hotelRows: [
+      { room: "فندق", expenseAmt: 30, expenseCurrency: "EGP", expenseCategory: "صيانة", collectionAmt: "" },
+      { room: "تبديل عملة", kind: "fx", fxDir: "out", fxAmt: 500, collectionAmt: -500, collectionMethod: "كاش", collectionCurrency: "EGP", collectionDesc: "باقي غرفة 601" },
+      { room: "تبديل عملة", kind: "fx", fxDir: "in", fxAmt: 10, collectionAmt: 10, collectionMethod: "كاش", collectionCurrency: "USD", collectionDesc: "بدّل ١٠ دولار" },
+    ],
+  };
+  it("shows up in the collections journal under its own place", () => {
+    const j = collectionsJournal([fxRec]);
+    expect(j.items.filter((x) => x.where === "تبديل عملة").map((x) => x.amount)).toEqual([-500, 10]);
+  });
+  it("sums per currency and per side", () => {
+    expect(fxTotals([fxRec])).toEqual({ net: { EGP: -500, USD: 10 }, out: { EGP: 500 }, in: { USD: 10 } });
+  });
+  it("moves the cash drawer", () => {
+    const c = cashBook([fxRec]);
+    expect(c.rows[0].closing).toEqual({ EGP: 470, USD: 10 });
   });
 });

@@ -3616,7 +3616,7 @@ create or replace function is_shift_manager()
 returns boolean language sql security definer stable set search_path = public as $$
   select exists (select 1 from profiles where id = auth.uid() and role = 'shift_manager' and active = true);
 $$;
--- مين يقدر يصحّح يومية يوم معيّن: المطوّر (أي يوم) أو مدير الشيفت (النهارده وامبارح بس)
+-- مين يقدر يصحّح يومية يوم معيّن: المطوّر (أي يوم) أو مدير الشيفت (النهارده + اليومين اللي فاتوا بكل شيفتاتهم)
 create or replace function calma_can_correct_shift(p_date date)
 returns boolean language sql security definer stable set search_path = public as $$
   select is_dev() or (is_shift_manager() and p_date >= hotel_today() - 1);
@@ -5262,7 +5262,9 @@ create trigger bookings_continuation_guard before insert or update on bookings
 -- أكواد الأفراد: نفس الكود في حجز الأصل وتكملته مش تكرار (نفس النزيل)
 create or replace function bookings_sync_guests()
 returns trigger language plpgsql security definer set search_path = public as $$
-declare codes jsonb; n int; i int; c text; seen text[] := '{}'; ym_v text; clash record; my_root uuid;
+-- ٧٨) الأكواد حرّة (قرار المالك): أي حد يكتب أي كود - مفيش عداد ولا شرط "فريد جوه الشهر" ولا منع تكرار جوه الحجز.
+--     الجدول ده بس عشان البحث بالكود يطلّع كل الحجوزات اللي اتكتب فيها الكود ده.
+declare codes jsonb; n int; i int; c text; ym_v text;
 begin
   codes := coalesce(new.guest_codes, '[]'::jsonb);
   n := least(greatest(coalesce(new.pax, 1), 1), jsonb_array_length(codes));
@@ -5273,26 +5275,6 @@ begin
     c := btrim(codes ->> i);
     if c = '' then continue; end if;
     if char_length(c) > 40 then raise exception 'كود الفرد % أطول من ٤٠ حرف', i + 1; end if;
-    if upper(c) = any(seen) then raise exception 'الكود % مكرر جوه نفس الحجز', c; end if;
-    seen := seen || upper(c);
-    if new.status is distinct from 'ملغي' then
-      select g.room, b.guest_name, b.id into clash from booking_guests g join bookings b on b.id = g.booking_id
-        where g.ym = ym_v and upper(g.code) = upper(c) and g.booking_id <> new.id and b.status is distinct from 'ملغي'
-          and b.hotel_id = new.hotel_id
-          and not (b.continues_from is not null or new.continues_from is not null)
-        limit 1;
-      if not found then
-        my_root := calma_booking_root(new.id);
-        select g.room, b.guest_name, b.id into clash from booking_guests g join bookings b on b.id = g.booking_id
-          where g.ym = ym_v and upper(g.code) = upper(c) and g.booking_id <> new.id and b.status is distinct from 'ملغي'
-            and b.hotel_id = new.hotel_id and (b.continues_from is not null or new.continues_from is not null)
-            and calma_booking_root(b.id) <> my_root
-          limit 1;
-      end if;
-      if found then
-        raise exception 'الكود % مستخدم الشهر ده بالفعل في نفس الفندق (غرفة % - %) - اختار كود تاني أو استنى الشهر الجاي', c, clash.room, clash.guest_name;
-      end if;
-    end if;
     insert into booking_guests(booking_id, room, seq, code, ym) values (new.id, new.room, i + 1, c, ym_v);
   end loop;
   return null;
@@ -5489,7 +5471,7 @@ create trigger shift_records_fx_guard before insert or update of rows, cafeteria
 create or replace function calma_can_correct_shift(p_date date, p_key text)
 returns boolean language sql security definer stable set search_path = public as $$
   select is_dev()
-      or (is_shift_manager() and (p_date >= calma_shift_day() or (p_date = calma_shift_day() - 1 and p_key = 'night')))
+      or (is_shift_manager() and p_date >= calma_shift_day() - 2)
       or coalesce(current_setting('calma.currency_fix', true), '') = '1'
       or coalesce(current_setting('calma.correction_ok', true), '') = '1';
 $$;
@@ -5509,7 +5491,7 @@ declare
   patch jsonb := '{}'::jsonb; label text;
 begin
   if not calma_can_correct_record(p_hotel, p_date, p_key) then
-    raise exception 'تعديل اليومية دي مش من صلاحيتك - موظف الشيفت بيعدّل شيفتات النهارده (حتى المقفولة)، ومدير الشيفت يومه والليلي اللي قبله';
+    raise exception 'تعديل اليومية دي مش من صلاحيتك - موظف الشيفت بيعدّل شيفتات النهارده (حتى المقفولة)، ومدير الشيفت يومه واليومين اللي قبله بكل شيفتاتهم';
   end if;
   select * into sr from shift_records where hotel_id = p_hotel and date = p_date and shift_key = p_key for update;
   if not found then raise exception 'اليومية دي مش موجودة'; end if;
@@ -6185,7 +6167,53 @@ create policy "activity select" on activity_log for select using (
   )
 );
 
-create or replace function calma_schema_version() returns int language sql immutable as $$ select 77 $$;
+-- ============================================================================
+-- ٧٨) المدير (مدير الشيفت/المطوّر) بيعدّل أو يمسح خدمات النزلاء (كافيتيريا/مغسلة/رحلات/توصيل) بكل عملة - مثلاً بند قديم
+--     اتسجّل وقت التدريب. حتى لو مش واخد شيفت في فندق الحجز دلوقتي (calma.correct_rpc زي تصحيح اليومية).
+--     الكافيتيريا ماتقلّش عن اللي اتحصّل منها، واللي اتدفع نفسه (cafeteriaPaid/other_paid) مابيتغيّرش من هنا.
+--     p_extras: خدمات بعملة الحجز {laundry,cafeteria,tours,pickup}، p_other: {"USD": {...}} - اللي مش مكتوب بيفضل زي ما هو.
+-- ============================================================================
+create or replace function manager_set_guest_services(p_booking uuid, p_extras jsonb, p_other jsonb, p_expected timestamptz default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare b bookings%rowtype; k text; f text; v jsonb; n_extras jsonb; n_oc jsonb; amt numeric; paid numeric;
+begin
+  if not (is_dev() or is_shift_manager()) then raise exception 'تعديل أو مسح خدمات النزلاء من صلاحية مدير الشيفت'; end if;
+  if jsonb_typeof(coalesce(p_extras, '{}'::jsonb)) <> 'object' or jsonb_typeof(coalesce(p_other, '{}'::jsonb)) <> 'object' then raise exception 'بيانات الخدمات غير صالحة'; end if;
+  select * into b from bookings where id = p_booking for update;
+  if not found then raise exception 'الحجز مش موجود'; end if;
+  if p_expected is not null and b.updated_at is distinct from p_expected then raise exception 'الحجز اتغيّر من حد تاني - حدّث الصفحة وجرّب تاني'; end if;
+  if b.status = 'ملغي' then raise exception 'الحجز ملغي'; end if;
+  n_extras := coalesce(b.extras, '{}'::jsonb);
+  for f in select jsonb_object_keys(coalesce(p_extras, '{}'::jsonb)) loop
+    if f not in ('laundry', 'cafeteria', 'tours', 'pickup') then raise exception 'نوع خدمة غير معروف: %', f; end if;
+    amt := round(calma_num(p_extras ->> f), 2);
+    if amt < 0 or amt > 10000000 then raise exception 'مبلغ الخدمة لازم يكون صفر أو أكتر'; end if;
+    paid := calma_num(n_extras ->> 'cafeteriaPaid');
+    if f = 'cafeteria' and amt < paid then raise exception 'الكافيتيريا ماتقلّش عن اللي اتحصّل منها (% %)', paid, b.currency; end if;
+    n_extras := jsonb_set(n_extras, array[f], to_jsonb(amt));
+  end loop;
+  n_oc := case when jsonb_typeof(b.other_charges) = 'object' then b.other_charges else '{}'::jsonb end;
+  for k, v in select * from jsonb_each(coalesce(p_other, '{}'::jsonb)) loop
+    if k not in ('EGP', 'USD', 'EUR', 'SAR', 'GBP') or k = b.currency or jsonb_typeof(v) <> 'object' then raise exception 'عملة الخدمة غير صالحة: %', k; end if;
+    for f in select jsonb_object_keys(v) loop
+      if f not in ('laundry', 'cafeteria', 'tours', 'pickup') then raise exception 'نوع خدمة غير معروف: %', f; end if;
+      amt := round(calma_num(v ->> f), 2);
+      if amt < 0 or amt > 10000000 then raise exception 'مبلغ الخدمة لازم يكون صفر أو أكتر'; end if;
+      paid := calma_num(n_oc -> k ->> 'cafeteriaPaid');
+      if f = 'cafeteria' and amt < paid then raise exception 'الكافيتيريا ماتقلّش عن اللي اتحصّل منها (% %)', paid, k; end if;
+      n_oc := n_oc || jsonb_build_object(k, coalesce(n_oc -> k, '{}'::jsonb) || jsonb_build_object(f, amt));
+    end loop;
+  end loop;
+  perform set_config('calma.correct_rpc', '1', true);
+  update bookings set extras = n_extras, other_charges = n_oc where id = b.id returning * into b;
+  perform set_config('calma.correct_rpc', '', true);
+  return jsonb_build_object('updated_at', b.updated_at);
+end;
+$$;
+revoke all on function manager_set_guest_services(uuid, jsonb, jsonb, timestamptz) from public, anon;
+grant execute on function manager_set_guest_services(uuid, jsonb, jsonb, timestamptz) to authenticated;
+
+create or replace function calma_schema_version() returns int language sql immutable as $$ select 78 $$;
 revoke all on function calma_schema_version() from public, anon;
 grant execute on function calma_schema_version() to authenticated;
 -- PostgREST بيحمّل الدوال الجديدة في الـ cache؛ من غير ده ممكن تفضل "مش موجودة" لحد ما الخدمة تتعمل لها restart

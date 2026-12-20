@@ -139,6 +139,7 @@ export function buildRoomsSheet({ rooms, bookings, date, paymentsIndex, hotelNam
 function collectionLine(r) {
   const n = Number(r.collectionAmt) || 0;
   if (n === 0) return null;
+  if (r.kind === "fx") return `${n < 0 ? "صرف للنزيل" : "استلام من النزيل"} ${amt(Math.abs(n), r.collectionCurrency || "EGP")}${r.collectionDesc ? " - " + r.collectionDesc : ""}`;
   const d = describePaymentDetails(r.collectionMethod, r.paymentDetails);
   return `${n < 0 ? "رد " : ""}${r.collectionMethod || "كاش"} ${amt(Math.abs(n), r.collectionCurrency || "EGP")}${d ? " " + isoDetails(d) : ""}`;
 }
@@ -169,7 +170,7 @@ export function buildShiftSheet({ record, rooms, hotelName, staffNames }) {
   cafeGroup("كافيتيريا الاستاف", autoRows.filter((r) => r.kind === "staff"));
   (record.hotelRows || []).forEach((r) => {
     const c = collectionLine(r), e = expenseLine(r);
-    if (c || e) rows.push({ tone: "section", cells: { room: ["مصاريف الفندق"], collection: [c, r.notes].filter(Boolean), expenses: e ? [e] : [] } });
+    if (c || e) rows.push({ tone: "section", cells: { room: [r.kind === "fx" ? "تبديل عملة" : "مصاريف الفندق"], collection: [c, r.notes].filter(Boolean), expenses: e ? [e] : [] } });
   });
   const known = new Set(["كاش", ...VISA, ...TRANSFER, ...VODAFONE]);
   const otherMethods = Object.keys(t.byMethodCurrency || {}).filter((m) => !known.has(m));
@@ -190,6 +191,8 @@ export function buildShiftSheet({ record, rooms, hotelName, staffNames }) {
       ["العهدة", egp(record.handover)], ["إجمالي التحصيل", egp(t.cashRoomCollections)]   /* تحصيل الغرف بس - الكافيتيريا (نزلاء واستاف) في "إجمالي الكافيتيريا" لوحدها */, ["إجمالي المصاريف", egp(t.totalExpenses)], [record.expenseFloat && record.shiftKey === "night" ? "رصيد الخزينة (اتسلّم للإدارة)" : "رصيد الخزينة", egp(t.closingCash)],
       ["الفيزا", moneyText(visaTotal)], ["انستاباي", moneyText(pickMethods(t.byMethodCurrency, TRANSFER))], ["فودافون كاش", moneyText(pickMethods(t.byMethodCurrency, VODAFONE))], ["عملة", moneyText(foreignCash)],
       ["إجمالي الكافيتيريا", moneyText(t.cafeteriaCollections)],
+      // تبديل العملة (باقي/صرف للنزلاء): بيتخصم من الإيراد ودرج الخزينة بعملته
+      ...(Object.values(t.fxNet || {}).some((v) => Number(v)) ? [["تبديل عملة", moneyText(t.fxNet)]] : []),
       // عهدة المصاريف (درج لوحده): اللي اتنقل + اللي اتستلم، والباقي بعد المصاريف
       ...(record.expenseFloat ? [["عهدة مصاريف (منقولة + مستلمة)", moneyText(sumObjs(record.expenseHandover, record.expenseReceived))], ["باقي عهدة المصاريف", moneyText(t.expenseClosing)]] : []),
       ...otherMethods.map((m) => [m, moneyText(t.byMethodCurrency[m])]),

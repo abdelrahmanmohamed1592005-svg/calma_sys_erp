@@ -57,12 +57,8 @@ test.describe("أكواد الأفراد بيكتبها المستخدم", () =>
     await expect(page.getByTestId("guest-code-input-4")).toHaveCount(0);
     await field(page, "تاريخ الخروج").fill(cairoDate(2));
     await priceInput(page).fill("100");
-    // نفس الكود لفردين => مرفوض
+    // الأكواد حرّة (أي كود، من غير ترقيم ولا منع تكرار)
     await page.getByTestId("guest-code-input-1").fill("A-1");
-    await page.getByTestId("guest-code-input-2").fill("a-1");
-    await page.getByRole("button", { name: /حفظ الحجز/ }).click();
-    await expect(toast(page)).toContainText("مكتوب لأكتر من فرد");
-    expect(await env.q("select 1 from bookings")).toHaveLength(0);
     await page.getByTestId("guest-code-input-2").fill("A-2");
     // الفرد التالت من غير كود
     await page.getByRole("button", { name: /حفظ الحجز/ }).click();

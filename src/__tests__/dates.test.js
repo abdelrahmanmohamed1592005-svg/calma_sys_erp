@@ -139,19 +139,19 @@ describe("معاد الخروج الساعة 2 الضهر", () => {
   });
 });
 
-describe("مدير الشيفت: يومه + الليلي اللي قبله", () => {
+describe("مدير الشيفت: يومه + اليومين اللي فاتوا بكل شيفتاتهم", () => {
   const at = (s) => new Date(s);
-  it("الساعة ١٠ الصبح: شيفتات النهارده + ليلي امبارح بس", () => {
+  it("الساعة ١٠ الصبح: النهارده وامبارح وأول امبارح كلهم، واللي قبلهم لأ", () => {
     const now = at("2026-11-21T10:00:00");
     expect(managerCanCorrect("2026-11-21", "morning", now)).toBe(true);
-    expect(managerCanCorrect("2026-11-20", "night", now)).toBe(true);
-    expect(managerCanCorrect("2026-11-20", "evening", now)).toBe(false);
-    expect(managerCanCorrect("2026-11-19", "night", now)).toBe(false);
-  });
-  it("الساعة ٣ الفجر (لسه يوم امبارح): يوم امبارح كله + ليلي اللي قبله", () => {
-    const now = at("2026-11-21T03:00:00");
-    expect(managerCanCorrect("2026-11-20", "morning", now)).toBe(true);
+    expect(managerCanCorrect("2026-11-20", "evening", now)).toBe(true);
+    expect(managerCanCorrect("2026-11-19", "morning", now)).toBe(true);
     expect(managerCanCorrect("2026-11-19", "night", now)).toBe(true);
-    expect(managerCanCorrect("2026-11-19", "evening", now)).toBe(false);
+    expect(managerCanCorrect("2026-11-18", "night", now)).toBe(false);
+  });
+  it("الساعة ٣ الفجر (لسه يوم امبارح): اليوم بيتحسب من يوم الشيفت", () => {
+    const now = at("2026-11-21T03:00:00");
+    expect(managerCanCorrect("2026-11-18", "morning", now)).toBe(true);
+    expect(managerCanCorrect("2026-11-17", "night", now)).toBe(false);
   });
 });

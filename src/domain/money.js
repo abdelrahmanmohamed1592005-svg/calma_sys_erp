@@ -23,6 +23,17 @@ export function methodOptionsFor(currentValue) {
 export const EXPENSE_CATEGORIES = ["كهرباء ومياه", "مشتريات ومطبخ", "صيانة", "مرتبات وحوافز", "نظافة", "أخرى"];
 
 export const HOTEL_ROW_LABEL = "فندق";
+/* "تبديل عملة" في اليومية: باقي اتردّ لنزيل أو عملة اتبدّلت لنزيل. بيتخزّن جوه hotel_rows بـ kind "fx" (نفس حساب القاعدة):
+   صرف للنزيل = مبلغ سالب بيتخصم من الإيراد ودرج الخزينة، واستلام من النزيل = مبلغ موجب. */
+export const FX_ROW_LABEL = "تبديل عملة";
+export const isFxRow = (r) => !!r && r.kind === "fx";
+export const emptyFxRow = () => ({ ...emptyLedgerRow(FX_ROW_LABEL), kind: "fx", fxDir: "out", fxAmt: "" });
+/* المبلغ اللي بيدخل الحساب من اتجاه العملية والمبلغ المكتوب (دايمًا كاش) */
+export function fxCollectionAmt(dir, amt) {
+  const a = Math.abs(Number(amt) || 0);
+  if (!a) return "";
+  return dir === "in" ? a : -a;
+}
 export const emptyMoney = () => ({});
 /* كل عملة اتسجل ليها أي مبلغ (عهدة/تحصيل/مصاريف) في أي مكان في السجل - مش
    بس جنيه ودولار. بيتستخدم عشان نعرض كارت لكل عملة استُخدمت فعليًا بدل
@@ -219,6 +230,22 @@ export function cafeteriaOutstandingLines(booking) {
   return lines;
 }
 
+/* المدير بيعدّل/يمسح كافيتيريا نزيل لسه ماتحصّلتش: المتبقي الجديد (due) بعملة معيّنة، واللي اتحصّل قبل كده بيفضل زي ما هو.
+   بيرجّع extras و otherCharges الجديدين (المسح = due صفر = الكافيتيريا بقت قد اللي اتدفع بس). */
+export function setGuestCafeteriaDue(booking, currency, due) {
+  const d = Math.max(0, Math.round((Number(due) || 0) * 100) / 100);
+  const extras = { ...(booking?.extras || {}) };
+  const otherCharges = { ...(booking?.otherCharges || {}) };
+  if (!currency || currency === booking?.currency) {
+    extras.cafeteria = Math.round(((Number(extras.cafeteriaPaid) || 0) + d) * 100) / 100;
+  } else {
+    const c = { ...(otherCharges[currency] || {}) };
+    c.cafeteria = Math.round(((Number(c.cafeteriaPaid) || 0) + d) * 100) / 100;
+    otherCharges[currency] = c;
+  }
+  return { extras, otherCharges };
+}
+
 /* صفوف تحصيل (موجبة) بفيزا من غير آخر ٤ أرقام، أو بتحويل/فودافون من غير رقم - لازم
    تتكمّل قبل إقفال الشيفت عشان كل عملية تتتبّع. رد الفلوس (سالب) مستثنى. */
 export function missingPaymentDetails(record) {
@@ -230,7 +257,7 @@ export function missingPaymentDetails(record) {
   (record.rows || []).forEach((r) => check(r, `غرفة ${r.room}`));
   check(record.cafeteria || {}, "كافيتيريا");
   (record.cafeteriaRows || []).forEach((r) => check(r, "كافيتيريا"));
-  (record.hotelRows || []).forEach((r) => check(r, "فندق"));
+  (record.hotelRows || []).forEach((r) => { if (!isFxRow(r)) check(r, "فندق"); });
   return out;
 }
 
@@ -246,7 +273,7 @@ export function methodTransactions(record, method) {
   (record.rows || []).forEach((r) => take(r, `غرفة ${r.room}`));
   take({ ...(record.cafeteria || {}) }, "كافيتيريا");
   (record.cafeteriaRows || []).forEach((r) => take(r, "كافيتيريا"));
-  (record.hotelRows || []).forEach((r) => take(r, "فندق"));
+  (record.hotelRows || []).forEach((r) => take(r, isFxRow(r) ? FX_ROW_LABEL : "فندق"));
   return out;
 }
 
@@ -258,6 +285,8 @@ export function computeShiftTotals(record) {
   const cafeteriaCollections = emptyMoney(), roomCollections = emptyMoney(), cashRoomCollections = emptyMoney(), cafeteriaCash = emptyMoney();
   // والكافيتيريا نفسها حاجتين: خدمات كافيتيريا النزلاء (على الغرف) وكافيتيريا الاستاف (سداد الموظفين)
   const cafeteriaGuest = emptyMoney(), cafeteriaStaff = emptyMoney();
+  // تبديل العملة (باقي/صرف للنزلاء): بيدخل في إجمالي التحصيل ودرج الخزينة، بس مش في تحصيل الغرف
+  const fxNet = emptyMoney(), fxOut = emptyMoney(), fxIn = emptyMoney();
   const cafeSet = new Set([record.cafeteria, ...(record.cafeteriaRows || [])]);
   allRows.forEach((r, i) => {
     const isCafe = i === record.rows.length || cafeSet.has(r);
@@ -277,8 +306,10 @@ export function computeShiftTotals(record) {
     if (col !== 0) {
       const cur = r.collectionCurrency || "EGP";
       totalCollections[cur] = (totalCollections[cur] || 0) + col;
-      const bucket = isCafe ? cafeteriaCollections : roomCollections;
+      const fx = !isCafe && isFxRow(r);
+      const bucket = isCafe ? cafeteriaCollections : fx ? fxNet : roomCollections;
       bucket[cur] = (bucket[cur] || 0) + col;
+      if (fx) { const side = col < 0 ? fxOut : fxIn; side[cur] = (side[cur] || 0) + Math.abs(col); }
       if (isCafe) {
         const kind = r.kind === "staff" ? cafeteriaStaff : cafeteriaGuest;
         kind[cur] = (kind[cur] || 0) + col;
@@ -288,7 +319,7 @@ export function computeShiftTotals(record) {
       // الكافيتيريا ليها درج لوحدها (قرار المالك): كاشها مابيدخلش درج الخزينة ولا رصيدها ولا العهدة اللي بتتسلّم
       if (r.collectionMethod === "كاش") {
         if (isCafe) cafeteriaCash[cur] = (cafeteriaCash[cur] || 0) + col;
-        else { cashCollections[cur] = (cashCollections[cur] || 0) + col; cashRoomCollections[cur] = (cashRoomCollections[cur] || 0) + col; }
+        else { cashCollections[cur] = (cashCollections[cur] || 0) + col; if (!fx) cashRoomCollections[cur] = (cashRoomCollections[cur] || 0) + col; }
       }
     }
   });
@@ -321,8 +352,8 @@ export function computeShiftTotals(record) {
   });
   // تقريب كل المبالغ لقرشين: مجموع أعداد عشرية بيطلّع بقايا زي 75.02999999999999 كانت بتتخزّن وتتنقل كعهدة للشيفت اللي بعده
   const rnd = (o) => { Object.keys(o).forEach((k) => { if (typeof o[k] === "number") o[k] = Math.round(o[k] * 100) / 100; else if (o[k] && typeof o[k] === "object") rnd(o[k]); }); return o; };
-  [totalExpenses, totalCollections, cashCollections, byMethodCurrency, byCategory, closingCash, methodClosing, cafeteriaCollections, roomCollections, cafeteriaGuest, cafeteriaStaff, cashRoomCollections, cafeteriaCash, ...(expenseClosing ? [expenseClosing] : [])].forEach(rnd);
-  return { totalExpenses, totalCollections, cashCollections, cashRoomCollections, cafeteriaCash, byMethodCurrency, byCategory, closingCash, methodHandover, methodClosing, roomCollections, cafeteriaCollections, cafeteriaGuest, cafeteriaStaff, expenseClosing };
+  [totalExpenses, totalCollections, cashCollections, byMethodCurrency, byCategory, closingCash, methodClosing, cafeteriaCollections, roomCollections, cafeteriaGuest, cafeteriaStaff, cashRoomCollections, cafeteriaCash, fxNet, fxOut, fxIn, ...(expenseClosing ? [expenseClosing] : [])].forEach(rnd);
+  return { totalExpenses, totalCollections, cashCollections, cashRoomCollections, cafeteriaCash, byMethodCurrency, byCategory, closingCash, methodHandover, methodClosing, roomCollections, cafeteriaCollections, cafeteriaGuest, cafeteriaStaff, expenseClosing, fxNet, fxOut, fxIn };
 }
 
 /* متابعة رصيد كل وسيلة دفع وعملة عبر شيفتات فترة (مرتّبة زمنيًا)، لكل فندق لوحده وبعدين المجموع:

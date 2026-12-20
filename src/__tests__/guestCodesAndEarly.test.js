@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeGuestCodes, guestCodeEntries, duplicateGuestCode, findGuestCodeHits, earlyLeavePatch, repricedTotalRoom, computeRoomStatus } from "../domain/bookingLogic";
+import { normalizeGuestCodes, guestCodeEntries, findGuestCodeHits, earlyLeavePatch, repricedTotalRoom, computeRoomStatus } from "../domain/bookingLogic";
 import { bookingHotelTotal, bookingAmountDue, bookingGrandTotal, refundDueAmount } from "../domain/money";
 
 const base = { id: "b1", room: 601, guestName: "A", pax: 3, checkin: "2030-01-01", checkout: "2030-01-04", priceNight: 100, currency: "USD", totalRoom: 300, extras: {}, earlyCheckin: { applied: false, fee: 0, note: "" }, paymentDetails: {}, amountPaid: 0, status: "مؤكد", settled: false };
@@ -15,10 +15,6 @@ describe("أكواد الأفراد اللي المستخدم بيكتبها", (
     expect(guestCodeEntries({ pax: 3, guestCodes: ["", "B", "C"] })).toEqual([{ seq: 2, code: "B" }, { seq: 3, code: "C" }]);
     expect(guestCodeEntries({ pax: 1, guestCodes: ["A", "ignored"] })).toEqual([{ seq: 1, code: "A" }]);
     expect(guestCodeEntries({ pax: 2 })).toEqual([]);
-  });
-  it("duplicateGuestCode بتكتشف التكرار جوه الحجز من غير حساسية لحالة الحروف وتتجاهل الفاضي", () => {
-    expect(duplicateGuestCode(["a", "", "", "A"])).toBe("A");
-    expect(duplicateGuestCode(["a", "b", "", ""])).toBeNull();
   });
   it("findGuestCodeHits بتطلّع كل حجز فيه الكود (نزيل راجع) والأحدث أول", () => {
     const bs = [

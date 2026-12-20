@@ -4,7 +4,7 @@ import { PayCurrencySelect, payCurrencyOptions, DateRange, RoomName, roomShortLa
 import { fmt, COMMON_CURRENCIES, PAYMENT_METHODS, emptyPaymentDetails, cleanPaymentDetailsFor, validatePaymentDetailsFor, bookingAmountDue, bookingGrandTotal, bookingHasDue, bookingDueLines, formatMoneyLines, refundStatusOf, bookingFxRate, fxCurrencies, fxRatesNeeded } from "../domain/money";
 import { todayStr, addDays, nightsBetween, uid, arabicDateLong, managerCanCorrect, shiftDayNow } from "../domain/dates";
 import { sourceOptionsFor, BOOKING_STATUSES, roomLabel, SHIFTS, sourceLabel } from "../domain/constants";
-import { findOverlappingBookings, planDuplicateResolution, repricedTotalRoom, earlyLeavePatch, normalizeGuestCodes, duplicateGuestCode, findGuestCodeHits, guestCodeEntries, findGuestCodeConflict, nextGuestNumber } from "../domain/bookingLogic";
+import { findOverlappingBookings, planDuplicateResolution, repricedTotalRoom, earlyLeavePatch, normalizeGuestCodes, findGuestCodeHits, guestCodeEntries } from "../domain/bookingLogic";
 import { useShiftGate } from "../hooks/useShiftGate";
 import { useHotel } from "../lib/hotelContext";
 import { getPaymentsIndex, getBookingLedgerRows, editLedgerPaymentRow, splitLedgerPaymentRow, removeLedgerPaymentRow } from "../data/shifts";
@@ -102,7 +102,7 @@ function EditPayments({ booking, scope, me, onDone, showToast, onLog }) {
     setRows(live);
     setDrafts(Object.fromEntries(live.map((e) => [keyOf(e), [lineOf(e.row)]])));
   };
-  // مين يعدّل إيه: المطوّر أي يوم، مدير الشيفت شيفتات يومه، موظف الشيفت شيفته المفتوح بس
+  // مين يعدّل إيه: المطوّر أي يوم، مدير الشيفت يومه + اليومين اللي فاتوا، موظف الشيفت شيفته المفتوح بس
   const canEdit = (e) => scope === "any" || (scope === "today" && managerCanCorrect(e.date, e.shiftKey)) || (scope === "day" && e.date >= shiftDayNow());   // موظف الشيفت: شيفتات النهارده كلها (حتى المقفولة)
   const save = (e) => guarded("edit-pay:" + keyOf(e), async () => {
     const lines = drafts[keyOf(e)] || [];
@@ -429,10 +429,6 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
     if (!cleaned.guestName) { showToast("لازم تحدد الغرفة واسم النزيل"); return; }
     if (cleaned.source === "أخرى" && !String(cleaned.sourceNote || "").trim()) { showToast("جهة الحجز \"أخرى\": اكتب مين (مثلًا سمسار - أحمد)"); return; }
     cleaned.guestCodes = normalizeGuestCodes(Array.from({ length: cleaned.pax }, (_, i) => sanitizeText(form.guestCodes?.[i] ?? "", 40)), cleaned.pax);
-    const monthClash = findGuestCodeConflict(bookings, cleaned.guestCodes, cleaned.checkin, cleaned.id);
-    if (monthClash) { showToast(`الكود ${monthClash.code} مستخدم الشهر ده بالفعل (غرفة ${monthClash.room} - ${monthClash.guestName}) - اختار كود تاني`); return; }
-    const dupCode = duplicateGuestCode(cleaned.guestCodes);
-    if (dupCode) { showToast(`الكود ${dupCode} مكتوب لأكتر من فرد في نفس الحجز - كل فرد ليه كود مختلف`); return; }
     // مدير الحجوزات بيعدّل حجز قديم: قيمة الحجز (سعر/رسوم/وسيلة دفع) تفضل زي ما هي
     // حتى لو الواجهة اتلعب فيها (القفل الحقيقي في قاعدة البيانات - قسم ١٤/١٥).
     // الاستثناء الوحيد إجمالي الغرفة: بيتحرك مع عدد الليالي بنفس سعر الليلة.
@@ -649,21 +645,11 @@ export function BookingsPanel({ jumpQuery, onJumpDone, rooms, bookings: loadedBo
             <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>الهاتف</label><input className="cx-input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></div>
             <div><label style={{ fontSize: 12.5, color: "var(--muted)" }}>عدد الأفراد</label><input className="cx-input" type="number" min="1" value={form.pax} onChange={(e) => setForm({ ...form, pax: e.target.value })} /></div>
             <div style={{ gridColumn: "1 / -1" }} data-testid="guest-code-inputs">
-              <label style={{ fontSize: 12.5, color: "var(--muted)" }}>كود لكل فرد (اختياري - فريد جوه الشهر)</label>
+              <label style={{ fontSize: 12.5, color: "var(--muted)" }}>كود لكل فرد (اختياري - اكتب أي كود، والبحث بيطلّع كل الحجوزات اللي فيها نفس الكود)</label>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(130px,1fr))", gap: 6, marginTop: 2 }}>
                 {Array.from({ length: Math.min(100, Math.max(1, Math.floor(Number(form.pax) || 1))) }, (_, i) => (
                   <input key={i} className="cx-input" data-testid={`guest-code-input-${i + 1}`} dir="ltr" maxLength={40} placeholder={`كود الفرد ${i + 1}`} value={form.guestCodes?.[i] ?? ""} onChange={(e) => { const next = normalizeGuestCodes(form.guestCodes, form.pax); next[i] = e.target.value; setForm({ ...form, guestCodes: next }); }} />
                 ))}
-              </div>
-              <div style={{ marginTop: 4, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 13, color: "var(--muted)" }}>
-                <span data-testid="next-guest-number">الرقم التالي المتاح الشهر ده: {nextGuestNumber(bookings, form.checkin, form.id)} (العداد بيبدأ من 1 كل شهر)</span>
-                <button type="button" className="cx-btn cx-btn-outline" data-testid="guest-codes-auto" style={{ fontSize: 12.5, padding: "2px 8px" }} onClick={() => {
-                  const cur = normalizeGuestCodes(form.guestCodes, form.pax);
-                  let n = nextGuestNumber(bookings, form.checkin, form.id);
-                  const used = new Set(cur.filter(Boolean).map((c) => c.toUpperCase()));
-                  const filled = cur.map((c) => { if (c) return c; while (used.has(String(n))) n += 1; return String(n++); });
-                  setForm({ ...form, guestCodes: filled });
-                }}>املا الفاضي تلقائيًا</button>
               </div>
             </div>
           </div>

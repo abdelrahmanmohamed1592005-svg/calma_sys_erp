@@ -61,10 +61,10 @@ export function shiftDayNow(now = new Date()) {
 
 export const SHIFT_ORDER = ["morning", "evening", "night"];
 
-/* مدير الشيفت بيصحّح شيفتات يومه + الشيفت الليلي اللي قبله بس (نفس calma_can_correct_shift في القاعدة) */
+/* مدير الشيفت بيصحّح شيفتات يومه + اليومين اللي فاتوا بكل شيفتاتهم (نفس calma_can_correct_shift في القاعدة) */
 export function managerCanCorrect(date, shiftKey, now = new Date()) {
   const day = shiftDayNow(now);
-  return date >= day || (date === addDays(day, -1) && shiftKey === "night");
+  return date >= addDays(day, -2);
 }
 
 /* نهاية معاد الشيفت (توقيت الجهاز = القاهرة): الصباحي ٤م، المسائي ١٢ص، الليلي ٨ص اليوم اللي بعده.

@@ -545,3 +545,39 @@ describe("cascadeHandover - نقل العهدة بعد تصحيح يومية ق�
     expect(r.handover).toEqual({ EGP: 0 });
   });
 });
+
+describe("تبديل عملة في اليومية", () => {
+  it("بيدخل في إجمالي التحصيل والخزينة بس مش في تحصيل الغرف", async () => {
+    const { emptyFxRow, fxCollectionAmt, isFxRow } = await import("../domain/money");
+    const out = { ...emptyFxRow(), fxDir: "out", fxAmt: 200, collectionAmt: fxCollectionAmt("out", 200), collectionCurrency: "EGP" };
+    const inn = { ...emptyFxRow(), fxDir: "in", fxAmt: 10, collectionAmt: fxCollectionAmt("in", 10), collectionCurrency: "USD" };
+    expect(isFxRow(out)).toBe(true);
+    expect(out.collectionAmt).toBe(-200);
+    const rec = freshShiftRecord("2026-06-01", "morning", "st", "st", [{ number: 601 }], { EGP: 1000 });
+    rec.rows[0] = { ...rec.rows[0], collectionAmt: 500, collectionMethod: "كاش", collectionCurrency: "EGP" };
+    rec.hotelRows = [...rec.hotelRows, out, inn];
+    const t = computeShiftTotals(rec);
+    expect(t.totalCollections.EGP).toBe(300);
+    expect(t.roomCollections.EGP).toBe(500);
+    expect(t.cashRoomCollections.EGP).toBe(500);
+    expect(t.fxNet).toEqual({ EGP: -200, USD: 10 });
+    expect(t.fxOut).toEqual({ EGP: 200 });
+    expect(t.closingCash.EGP).toBe(1300);
+    expect(t.closingCash.USD).toBe(10);
+  });
+});
+
+describe("المدير بيعدّل/يمسح كافيتيريا نزيل لسه ماتحصّلتش", () => {
+  it("المسح بيخلّي الكافيتيريا قد اللي اتدفع بس، بعملة الحجز وبالعملات التانية", async () => {
+    const { setGuestCafeteriaDue, cafeteriaOutstandingLines } = await import("../domain/money");
+    const b = { currency: "EGP", extras: { cafeteria: 300, cafeteriaPaid: 100, laundry: 50 }, otherCharges: { USD: { cafeteria: 35, laundry: 5 } } };
+    expect(cafeteriaOutstandingLines(b)).toEqual([{ currency: "EGP", due: 200 }, { currency: "USD", due: 35 }]);
+    const del = { ...b, ...setGuestCafeteriaDue(b, "USD", 0) };
+    expect(del.otherCharges.USD).toEqual({ cafeteria: 0, laundry: 5 });
+    expect(cafeteriaOutstandingLines(del)).toEqual([{ currency: "EGP", due: 200 }]);
+    const edit = { ...del, ...setGuestCafeteriaDue(del, "EGP", 50) };
+    expect(edit.extras).toEqual({ cafeteria: 150, cafeteriaPaid: 100, laundry: 50 });
+    expect(cafeteriaOutstandingLines(edit)).toEqual([{ currency: "EGP", due: 50 }]);
+    expect(b.otherCharges.USD.cafeteria).toBe(35);   // الأصل ماتغيّرش
+  });
+});

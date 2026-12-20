@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef } from "react";
-import { Lock, Unlock, AlertTriangle, History, Plus, Printer, LockOpen, DoorOpen, Building2, Landmark, MessageSquareText, CalendarClock, Coffee, FileX, Send, PencilLine, Check, X } from "lucide-react";
+import { Lock, Unlock, AlertTriangle, History, Plus, Printer, LockOpen, DoorOpen, Building2, Landmark, MessageSquareText, CalendarClock, Coffee, FileX, Send, PencilLine, Check, X, ArrowLeftRight } from "lucide-react";
 import { Logo, AutoText, SectionHead, EmptyState, RoomName, roomOptionLabel, TwoStepButton, PayLinesInline, emptyPayLine } from "./shared";
 import { guarded } from "../lib/busy";
 import { devDeleteShift, payLinesError, ensureLineRates } from "../data/payments";
 import { CafeteriaSection } from "./CafeteriaPanel";
 import { OwnerReport } from "./OwnerReport";
 import { listStaffCafeteria } from "../data/staffCafeteria";
-import { emptyPaymentDetails, COMMON_CURRENCIES, CURRENCY_LABEL, PAYMENT_METHODS, methodOptionsFor, EXPENSE_CATEGORIES, fmt, money, currencyKeysOf, freshShiftRecord, computeShiftTotals, rebaseShiftRecord, emptyLedgerRow, HOTEL_ROW_LABEL, methodTransactions, missingPaymentDetails, blankShiftRecord, validatePaymentDetailsFor } from "../domain/money";
+import { emptyPaymentDetails, COMMON_CURRENCIES, CURRENCY_LABEL, PAYMENT_METHODS, methodOptionsFor, EXPENSE_CATEGORIES, fmt, money, currencyKeysOf, freshShiftRecord, computeShiftTotals, rebaseShiftRecord, emptyLedgerRow, HOTEL_ROW_LABEL, isFxRow, emptyFxRow, fxCollectionAmt, methodTransactions, missingPaymentDetails, blankShiftRecord, validatePaymentDetailsFor } from "../domain/money";
 import { SHIFTS } from "../domain/constants";
 import { useHotel } from "../lib/hotelContext";
 import { todayStr, addDays, arabicWeekday, arabicDateLong, defaultShiftForNow, shiftDayNow, prevShiftOf, isShiftActiveNow, managerCanCorrect } from "../domain/dates";
@@ -117,7 +117,55 @@ function LedgerTable({ record, rooms, locked, onUpdateRow, lockLinked = false, b
   );
 }
 
-const hotelRowsOf = (record) => (record.hotelRows && record.hotelRows.length ? record.hotelRows : [emptyLedgerRow(HOTEL_ROW_LABEL)]);
+// بنود الفندق وبنود "تبديل عملة" متخزّنين في نفس hotel_rows: مصاريف الفندق الأول وبعدها تبديل العملة
+const hotelRowsOf = (record) => { const plain = (record.hotelRows || []).filter((r) => !isFxRow(r)); return plain.length ? plain : [emptyLedgerRow(HOTEL_ROW_LABEL)]; };
+const fxRowsOf = (record) => (record.hotelRows || []).filter(isFxRow);
+const withHotelRows = (record, plain, fx) => ({ ...record, hotelRows: [...plain, ...fx] });
+// تعديل بند تبديل عملة: المبلغ اللي بيدخل الحساب بيتحسب من الاتجاه (صرف = سالب، استلام = موجب) - دايمًا كاش
+const patchFxRow = (r, patch) => { const n = { ...r, ...patch, collectionMethod: "كاش" }; n.collectionAmt = fxCollectionAmt(n.fxDir, n.fxAmt); return n; };
+
+/* "تبديل عملة": أي باقي اتردّ لنزيل أو عملة اتبدّلت لنزيل. الصرف بيتخصم من الإيراد ودرج الخزينة (بعملته)، والاستلام بيزوّد.
+   بند لكل عملة: نزيل دفع ١٠٠ دولار وخد باقي بالجنيه = بند "استلام" ١٠٠ دولار + بند "صرف" بالجنيه. */
+function FxRowsTable({ record, locked, onUpdateRow, onAddRow, onRemoveRow }) {
+  const rows = fxRowsOf(record);
+  return (
+    <div className="cx-card" data-testid="fx-rows" style={{ marginTop: 14, padding: 12 }}>
+      <SectionHead icon={ArrowLeftRight} tone="amber" title="تبديل عملة" hint="باقي اتردّ لنزيل أو عملة اتبدّلت لنزيل (كاش). الصرف للنزيل بيتخصم من الإيراد ومن درج الخزينة، والاستلام منه بيزوّد - كل عملة في بند لوحده." />
+      {rows.length === 0
+        ? <div style={{ fontSize: 13, color: "var(--muted)" }}>مفيش تبديل عملة في الشيفت ده.</div>
+        : (
+          <div style={{ overflowX: "auto" }}>
+            <table className="cx-table cx-stack" style={{ fontSize: 13, minWidth: 560 }}>
+              <thead><tr><th className="cx-th" style={{ width: 150 }}>النوع</th><th className="cx-th">المبلغ</th><th className="cx-th">البيان (غرفة / نزيل)</th><th className="cx-th">ملاحظات</th>{!locked && <th className="cx-th" style={{ width: 36 }} />}</tr></thead>
+              <tbody>
+                {rows.map((row, idx) => (
+                  <tr key={idx} data-testid={"fx-row-" + idx}>
+                    <td data-label="النوع">
+                      <select className="cx-select" data-testid={"fx-dir-" + idx} style={{ fontSize: 12.5 }} disabled={locked} value={row.fxDir === "in" ? "in" : "out"} onChange={(e) => onUpdateRow(idx, { fxDir: e.target.value })}>
+                        <option value="out">صرف للنزيل (باقي / عملة)</option>
+                        <option value="in">استلام من النزيل</option>
+                      </select>
+                    </td>
+                    <td data-label="المبلغ">
+                      <div style={{ display: "flex", gap: 3 }}>
+                        <input className="cx-input" data-testid={"fx-amt-" + idx} type="number" min="0" placeholder="المبلغ" disabled={locked} value={row.fxAmt ?? ""} onChange={(e) => onUpdateRow(idx, { fxAmt: e.target.value })} style={{ flex: 1 }} />
+                        <CurrencyPicker value={row.collectionCurrency || "EGP"} disabled={locked} onChange={(v) => onUpdateRow(idx, { collectionCurrency: v })} />
+                      </div>
+                      {(Number(row.collectionAmt) || 0) !== 0 && <div style={{ fontSize: 11.5, color: Number(row.collectionAmt) < 0 ? "var(--rust)" : "var(--teal)" }}>{Number(row.collectionAmt) < 0 ? "بيتخصم" : "بيزوّد"} {fmt(Math.abs(Number(row.collectionAmt)))} {row.collectionCurrency || "EGP"} من الخزينة</div>}
+                    </td>
+                    <td data-label="البيان"><AutoText className="cx-input" data-testid={"fx-desc-" + idx} placeholder="مثلاً: باقي غرفة 601" disabled={locked} value={row.collectionDesc || ""} onChange={(e) => onUpdateRow(idx, { collectionDesc: e.target.value })} /></td>
+                    <td data-label="ملاحظات"><AutoText className="cx-input" disabled={locked} value={row.notes || ""} onChange={(e) => onUpdateRow(idx, { notes: e.target.value })} /></td>
+                    {!locked && <td style={{ textAlign: "center" }}><button className="cx-btn cx-btn-outline" title="شيل البند ده" aria-label={"شيل بند تبديل عملة " + (idx + 1)} style={{ padding: "3px 8px" }} onClick={() => onRemoveRow(idx)}>×</button></td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      {!locked && <button className="cx-btn cx-btn-outline cx-no-print" data-testid="fx-row-add" style={{ marginTop: 8, fontSize: 13 }} onClick={onAddRow}><Plus size={13} /> إضافة تبديل عملة</button>}
+    </div>
+  );
+}
 
 /* بنود "مصاريف الفندق": مش مرتبطة بغرفة (كهرباء، صيانة، مشتريات...). الفندق بيصرف بس - الإيراد بيجي من الغرف والكافيتيريا. */
 function HotelRowsTable({ record, locked, onUpdateRow, onAddRow, onRemoveRow }) {
@@ -215,6 +263,7 @@ function ShiftSummaryFooter({ record, totals, locked, onChangeHandover, onAddCur
               <div><dt>تحصيل الغرف</dt><dd data-testid={"sum-rooms-" + cur}>{money(totals.roomCollections, cur)}</dd></div>
               <div><dt>كافيتيريا النزلاء</dt><dd data-testid={"sum-cafe-" + cur}>{money(totals.cafeteriaGuest, cur)}</dd></div>
               <div><dt>كافيتيريا الاستاف</dt><dd data-testid={"sum-cafe-staff-" + cur}>{money(totals.cafeteriaStaff, cur)}</dd></div>
+              {(totals.fxNet?.[cur] || 0) !== 0 && <div><dt>تبديل عملة (باقي / صرف للنزلاء)</dt><dd data-testid={"sum-fx-" + cur} style={{ color: (totals.fxNet[cur] || 0) < 0 ? "var(--rust)" : undefined }}>{money(totals.fxNet, cur)}</dd></div>}
               <div className="sep"><dt>إجمالي التحصيل (كل الوسائل)</dt><dd>{money(totals.totalCollections, cur)}</dd></div>
               <div><dt>منه كاش غرف في درج الخزينة</dt><dd>{money(totals.cashCollections, cur)}</dd></div>
               {(totals.cafeteriaCash?.[cur] || 0) !== 0 && <div><dt>كاش الكافيتيريا (درجها لوحده)</dt><dd data-testid={"sum-cafe-cash-" + cur}>{money(totals.cafeteriaCash, cur)}</dd></div>}
@@ -608,9 +657,12 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
     } else setRecord(fresh);
   }
   function updateRow(idx, patch) { const rows = record.rows.map((r, i) => (i === idx ? { ...r, ...patch } : r)); persist({ ...record, rows }, { silent: true }); }
-  function updateHotelRow(idx, patch) { const hotelRows = hotelRowsOf(record).map((r, i) => (i === idx ? { ...r, ...patch } : r)); persist({ ...record, hotelRows }, { silent: true }); }
-  function addHotelRow() { persist({ ...record, hotelRows: [...hotelRowsOf(record), emptyLedgerRow(HOTEL_ROW_LABEL)] }, { silent: true, immediate: true }); }
-  function removeHotelRow(idx) { persist({ ...record, hotelRows: hotelRowsOf(record).filter((_, i) => i !== idx) }, { silent: true, immediate: true }); }
+  function updateHotelRow(idx, patch) { persist(withHotelRows(record, hotelRowsOf(record).map((r, i) => (i === idx ? { ...r, ...patch } : r)), fxRowsOf(record)), { silent: true }); }
+  function addHotelRow() { persist(withHotelRows(record, [...hotelRowsOf(record), emptyLedgerRow(HOTEL_ROW_LABEL)], fxRowsOf(record)), { silent: true, immediate: true }); }
+  function removeHotelRow(idx) { persist(withHotelRows(record, hotelRowsOf(record).filter((_, i) => i !== idx), fxRowsOf(record)), { silent: true, immediate: true }); }
+  function updateFxRow(idx, patch) { persist(withHotelRows(record, hotelRowsOf(record), fxRowsOf(record).map((r, i) => (i === idx ? patchFxRow(r, patch) : r))), { silent: true }); }
+  function addFxRow() { persist(withHotelRows(record, hotelRowsOf(record), [...fxRowsOf(record), emptyFxRow()]), { silent: true, immediate: true }); }
+  function removeFxRow(idx) { persist(withHotelRows(record, hotelRowsOf(record), fxRowsOf(record).filter((_, i) => i !== idx)), { silent: true, immediate: true }); }
   function updateCafeteria(patch) { persist({ ...record, cafeteria: { ...record.cafeteria, ...patch } }, { silent: true }); }
   function updateHandover(cur, val) { persist({ ...record, handover: { ...record.handover, [cur]: Number(val) || 0 } }, { silent: true }); }
   function updateExpenseReceived(cur, val) { persist({ ...record, expenseReceived: { ...(record.expenseReceived || {}), [cur]: Number(val) || 0 } }, { silent: true }); }
@@ -675,7 +727,7 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
   // الموظف يقدر يكمل في شيفت اتفتح تاني بس لو الشيفت لسه في وقته (أو في هامش الأوفر تايم)؛ غير كده بيتقفل تلقائيًا عند فتح اليومية
   function staffCanContinue(date) { return date >= addDays(shiftDayNow(), -1); }
 
-  const canCorrect = (rec) => !!rec && (perms.correctLedger === "any" || (perms.correctLedger === "today" && managerCanCorrect(rec.date, rec.shiftKey)) || (perms.correctLedger === "day" && rec.date >= shiftDayNow()));   // الموظف: شيفتات النهارده (حتى المقفولة)   // مدير الشيفت: شيفتات يومه + الليلي اللي قبله
+  const canCorrect = (rec) => !!rec && (perms.correctLedger === "any" || (perms.correctLedger === "today" && managerCanCorrect(rec.date, rec.shiftKey)) || (perms.correctLedger === "day" && rec.date >= shiftDayNow()));   // الموظف: شيفتات النهارده (حتى المقفولة)   // مدير الشيفت: يومه + اليومين اللي فاتوا بكل شيفتاتهم
   function corrUpdateRow(idx, patch) {
     setCorr((c) => ({ ...c, rows: c.rows.map((r, i) => {
       if (i !== idx) return r;
@@ -775,9 +827,10 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
             <LedgerBar sections={LEDGER_SECTIONS} totals={totals} record={record} canClose={!record.closed && perms.closeShift} onClose={closeShift} />
             <div id="led-rooms" className="cx-anchor"><LedgerTable record={record} rooms={rooms} locked={locked} lockLinked bookings={bookings} onSaveLinked={saveLinked} onUpdateRow={updateRow} /></div>
             <div id="led-cafe" className="cx-anchor">
-            <CafeteriaSection record={record} rooms={rooms} bookings={bookings} onUpdateCafeteria={updateCafeteria} locked={locked} readOnly={!perms.editLedger} profile={profile} profiles={profiles} staffEntries={staffEntries} onReload={reloadStaffEntries} flushNow={flushNow} reloadRecord={reloadRecord} onLog={onLog} showToast={showToast} />
+            <CafeteriaSection record={record} rooms={rooms} bookings={bookings} onUpdateCafeteria={updateCafeteria} locked={locked} readOnly={!perms.editLedger} profile={profile} profiles={profiles} staffEntries={staffEntries} onReload={reloadStaffEntries} flushNow={flushNow} reloadRecord={reloadRecord} onLog={onLog} showToast={showToast} onBookingsChanged={onRefresh ? async () => { await onRefresh(); } : null} />
             </div>
             <div id="led-hotel" className="cx-anchor"><HotelRowsTable record={record} locked={locked} onUpdateRow={updateHotelRow} onAddRow={addHotelRow} onRemoveRow={removeHotelRow} /></div>
+            <div id="led-fx" className="cx-anchor"><FxRowsTable record={record} locked={locked} onUpdateRow={updateFxRow} onAddRow={addFxRow} onRemoveRow={removeFxRow} /></div>
             <div id="led-notes" className="cx-card cx-anchor" style={{ marginTop: 14, padding: 14 }}>
               <SectionHead icon={MessageSquareText} tone="amber" title="ملاحظات الشيفت" />
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
@@ -835,8 +888,14 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
               <LedgerTable record={corr || histRecord} rooms={rooms} locked={!corr} onUpdateRow={corrUpdateRow} />
               <CafeteriaSection record={histRecord} rooms={rooms} bookings={bookings} onUpdateCafeteria={() => {}} locked={true} readOnly={true} profile={profile} profiles={profiles} staffEntries={staffEntries} onReload={reloadStaffEntries} flushNow={async () => {}} reloadRecord={async () => {}} onLog={onLog} showToast={showToast} />
               {corr
-                ? <HotelRowsTable record={corr} locked={false} onUpdateRow={(idx, patch) => setCorr((c) => ({ ...c, hotelRows: corrHotelRows(c).map((r, i) => (i === idx ? { ...r, ...patch } : r)) }))} onAddRow={() => setCorr((c) => ({ ...c, hotelRows: [...corrHotelRows(c), emptyLedgerRow(HOTEL_ROW_LABEL)] }))} onRemoveRow={(idx) => setCorr((c) => ({ ...c, hotelRows: corrHotelRows(c).filter((_, i) => i !== idx) }))} />
-                : (histRecord.hotelRows || []).some((r) => (Number(r.expenseAmt) || 0) !== 0 || (Number(r.collectionAmt) || 0) !== 0 || r.expenseDesc || r.collectionDesc) && <HotelRowsTable record={histRecord} locked={true} onUpdateRow={() => {}} onAddRow={() => {}} onRemoveRow={() => {}} />}
+                ? <>
+                    <HotelRowsTable record={corr} locked={false} onUpdateRow={(idx, patch) => setCorr((c) => withHotelRows(c, corrHotelRows(c).map((r, i) => (i === idx ? { ...r, ...patch } : r)), fxRowsOf(c)))} onAddRow={() => setCorr((c) => withHotelRows(c, [...corrHotelRows(c), emptyLedgerRow(HOTEL_ROW_LABEL)], fxRowsOf(c)))} onRemoveRow={(idx) => setCorr((c) => withHotelRows(c, corrHotelRows(c).filter((_, i) => i !== idx), fxRowsOf(c)))} />
+                    <FxRowsTable record={corr} locked={false} onUpdateRow={(idx, patch) => setCorr((c) => withHotelRows(c, corrHotelRows(c), fxRowsOf(c).map((r, i) => (i === idx ? patchFxRow(r, patch) : r))))} onAddRow={() => setCorr((c) => withHotelRows(c, corrHotelRows(c), [...fxRowsOf(c), emptyFxRow()]))} onRemoveRow={(idx) => setCorr((c) => withHotelRows(c, corrHotelRows(c), fxRowsOf(c).filter((_, i) => i !== idx)))} />
+                  </>
+                : <>
+                    {(histRecord.hotelRows || []).some((r) => !isFxRow(r) && ((Number(r.expenseAmt) || 0) !== 0 || (Number(r.collectionAmt) || 0) !== 0 || r.expenseDesc || r.collectionDesc)) && <HotelRowsTable record={histRecord} locked={true} onUpdateRow={() => {}} onAddRow={() => {}} onRemoveRow={() => {}} />}
+                    {fxRowsOf(histRecord).length > 0 && <FxRowsTable record={histRecord} locked={true} onUpdateRow={() => {}} onAddRow={() => {}} onRemoveRow={() => {}} />}
+                  </>}
               <ShiftSummaryFooter record={corr || histRecord} totals={computeShiftTotals(corr || histRecord)} locked={!corr}
                 onChangeHandover={(cur, val) => setCorr((c) => ({ ...c, handover: { ...c.handover, [cur]: Number(val) || 0 } }))}
                 onAddCurrency={(cur) => setCorr((c) => (cur && c.handover?.[cur] == null ? { ...c, handover: { ...c.handover, [cur]: 0 } } : c))}
@@ -854,7 +913,7 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
   );
 }
 
-const LEDGER_SECTIONS = [["led-rooms", "الغرف", DoorOpen], ["led-cafe", "الكافيتيريا", Coffee], ["led-hotel", "مصاريف الفندق", Building2], ["led-notes", "الملاحظات", MessageSquareText], ["led-cash", "الخزينة", Landmark]];
+const LEDGER_SECTIONS = [["led-rooms", "الغرف", DoorOpen], ["led-cafe", "الكافيتيريا", Coffee], ["led-hotel", "مصاريف الفندق", Building2], ["led-fx", "تبديل عملة", ArrowLeftRight], ["led-notes", "الملاحظات", MessageSquareText], ["led-cash", "الخزينة", Landmark]];
 
 /* شريط ثابت فوق اليومية: تنقّل سريع بين الأقسام (بيعلّم القسم اللي انت فيه) + رصيد الخزينة لحظيًا + زرار الإقفال */
 function LedgerBar({ sections, totals, record, canClose, onClose }) {
