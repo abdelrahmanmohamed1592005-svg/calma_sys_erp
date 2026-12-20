@@ -85,7 +85,7 @@ Supabase Dashboard ← **Table Editor** ← اختار جدول (`bookings`, `sh
 3. فك التشفير لو متشفّر: `gpg --decrypt backup.dump.gpg > backup.dump`
 4. استرجع **البيانات بس** فوق الهيكل الجاهز. الأول فضّي جدولي الفنادق والغرف (`schema.sql` بيحط فنادق وغرف افتراضية، وبدون التفضية الاسترجاع بيفشل على جدولي `hotels` و`rooms` بخطأ `duplicate key` وغرفك المعدّلة ماترجعش) - في SQL Editor:
    ```sql
-   truncate table public.hotels, public.rooms cascade;   -- القاعدة الجديدة فاضية، فالـ cascade مابيمسحش بيانات
+   truncate table public.hotels, public.rooms, public.reconcile_baseline_meta cascade;   -- القاعدة الجديدة فاضية، فالـ cascade مابيمسحش بيانات
    ```
    ```bash
    pg_restore --data-only --disable-triggers --no-owner \

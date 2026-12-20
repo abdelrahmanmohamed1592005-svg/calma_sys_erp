@@ -6213,7 +6213,64 @@ $$;
 revoke all on function manager_set_guest_services(uuid, jsonb, jsonb, timestamptz) from public, anon;
 grant execute on function manager_set_guest_services(uuid, jsonb, jsonb, timestamptz) to authenticated;
 
-create or replace function calma_schema_version() returns int language sql immutable as $$ select 78 $$;
+-- ============================================================================
+-- ٧٩) بداية نضيفة لفحص تطابق الفلوس (قرار المالك): أي فرق قديم بين المدفوع على الحجز وتحصيله في اليومية
+--     بيتسجّل مرة واحدة بس (أول ما النسخة دي تتشغّل) في reconcile_baseline وفحص الليل بيتجاهله.
+--     مفيش أي بيانات بتتمسح أو تتعدّل. أي فرق جديد بعد كده (حتى على حجز قديم) بيظهر عادي.
+-- ============================================================================
+create or replace function calma_money_diffs()
+returns table(booking_id uuid, cur text, on_booking numeric, in_ledger numeric, diff numeric)
+language sql stable security definer set search_path = public as $$
+  with ledger as (
+    select (x ->> 'bookingId') as bid,
+           coalesce(nullif(x ->> 'fxBookingCurrency', ''), nullif(x ->> 'collectionCurrency', ''), 'EGP') as cur,
+           case when trim(coalesce(x ->> 'fxBookingCurrency', '')) <> '' then calma_num(x ->> 'fxCovered') else calma_num(x ->> 'collectionAmt') end as amt
+    from shift_records s, lateral (select jsonb_array_elements(coalesce(s.rows, '[]'::jsonb)) union all select jsonb_array_elements(coalesce(s.cafeteria_rows, '[]'::jsonb))) e(x)
+    where coalesce(x ->> 'bookingId', '') <> ''
+  ), per_booking as (select bid, cur, sum(amt) as led from ledger group by 1, 2)
+  select b.id, b.currency,
+         coalesce(b.amount_paid, 0) - coalesce(nullif(b.payment_details ->> 'priorPaid', '')::numeric, 0),
+         coalesce(p.led, 0),
+         coalesce(b.amount_paid, 0) - coalesce(nullif(b.payment_details ->> 'priorPaid', '')::numeric, 0) - coalesce(p.led, 0)
+  from bookings b left join per_booking p on p.bid = b.id::text and p.cur = b.currency
+  union all
+  select b.id, c.cur,
+         coalesce(nullif(b.other_paid ->> c.cur, '')::numeric, 0) - coalesce(nullif(b.payment_details -> 'priorOther' ->> c.cur, '')::numeric, 0),
+         coalesce(p.led, 0),
+         coalesce(nullif(b.other_paid ->> c.cur, '')::numeric, 0) - coalesce(nullif(b.payment_details -> 'priorOther' ->> c.cur, '')::numeric, 0) - coalesce(p.led, 0)
+  from bookings b
+  cross join lateral (select jsonb_object_keys(coalesce(b.other_paid, '{}'::jsonb)) as cur
+                      union select p2.cur from per_booking p2 where p2.bid = b.id::text and p2.cur <> b.currency) c
+  left join per_booking p on p.bid = b.id::text and p.cur = c.cur
+  where c.cur <> b.currency
+$$;
+revoke all on function calma_money_diffs() from public, anon, authenticated;
+
+create table if not exists reconcile_baseline (
+  booking_id uuid not null references bookings(id) on delete cascade,
+  cur text not null,
+  diff numeric not null,
+  primary key (booking_id, cur)
+);
+create table if not exists reconcile_baseline_meta (
+  id int primary key default 1 check (id = 1),
+  taken_at timestamptz not null default now(),
+  rows_count int not null default 0
+);
+alter table reconcile_baseline enable row level security;
+alter table reconcile_baseline_meta enable row level security;
+revoke all on reconcile_baseline, reconcile_baseline_meta from anon, authenticated;
+do $$
+declare n int;
+begin
+  if not exists (select 1 from reconcile_baseline_meta) then
+    insert into reconcile_baseline(booking_id, cur, diff) select d.booking_id, d.cur, d.diff from calma_money_diffs() d where d.diff <> 0;
+    get diagnostics n = row_count;
+    insert into reconcile_baseline_meta(id, rows_count) values (1, n);
+  end if;
+end $$;
+
+create or replace function calma_schema_version() returns int language sql immutable as $$ select 79 $$;
 revoke all on function calma_schema_version() from public, anon;
 grant execute on function calma_schema_version() to authenticated;
 -- PostgREST بيحمّل الدوال الجديدة في الـ cache؛ من غير ده ممكن تفضل "مش موجودة" لحد ما الخدمة تتعمل لها restart

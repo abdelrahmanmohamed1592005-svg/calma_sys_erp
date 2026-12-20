@@ -386,3 +386,17 @@ select t.pass('GC2 كافيتيريا اتحصّل منها ١٠', t.maint_sql($
 select t.reject('GC2 أقل من المحصّل مرفوض', t.try('sm1', $q$select manager_set_guest_services((select id from bookings where guest_name = 'GC1'), '{"cafeteria": 5}'::jsonb, '{}'::jsonb)$q$), 'ماتقلّش');
 select t.pass('GC2 المسح = قد المحصّل', t.try('sm1', $q$select manager_set_guest_services((select id from bookings where guest_name = 'GC1'), '{"cafeteria": 10}'::jsonb, '{}'::jsonb)$q$));
 select t.eq('GC2 المحصّل فضل زي ما هو', (select extras ->> 'cafeteriaPaid' from bookings where guest_name = 'GC1'), '10');
+
+-- ٧٩) البداية النضيفة لفحص الفلوس: الفرق القديم بيتسجّل مرة واحدة ويتجاهل، والفرق الجديد بيظهر
+select t.chk('RB1 لقطة البداية اتاخدت مرة واحدة', (select count(*) from reconcile_baseline_meta) = 1);
+create temp view t_recon_bad as
+  select d.booking_id, d.cur, d.diff from calma_money_diffs() d left join reconcile_baseline z using (booking_id, cur) where d.diff <> coalesce(z.diff, 0);
+select t.pass('RB1 فرق قديم: مدفوع ٣٠ على الحجز ومش في اليومية', t.maint_sql($q$update bookings set amount_paid = 30 where guest_name = 'GC1'$q$));
+select t.chk('RB1 الفحص بيلقطه', exists (select 1 from t_recon_bad where booking_id = (select id from bookings where guest_name = 'GC1')));
+insert into reconcile_baseline(booking_id, cur, diff) select booking_id, cur, diff from calma_money_diffs() where booking_id = (select id from bookings where guest_name = 'GC1') and diff <> 0;
+select t.chk('RB1 بعد اللقطة: الفرق القديم مابيظهرش', not exists (select 1 from t_recon_bad where booking_id = (select id from bookings where guest_name = 'GC1')));
+select t.pass('RB1 فرق جديد على نفس الحجز', t.maint_sql($q$update bookings set amount_paid = 45 where guest_name = 'GC1'$q$));
+select t.chk('RB1 الفرق الجديد بيظهر (١٥ بس)', (select diff - coalesce((select z.diff from reconcile_baseline z where z.booking_id = b.booking_id and z.cur = b.cur), 0) from t_recon_bad b where booking_id = (select id from bookings where guest_name = 'GC1')) = 15);
+select t.pass('RB1 رجوع', t.maint_sql($q$update bookings set amount_paid = 0 where guest_name = 'GC1'$q$));
+delete from reconcile_baseline where booking_id = (select id from bookings where guest_name = 'GC1');
+select t.chk('RB1 الموظف مايقراش جدول اللقطة', t.try('st1', 'select * from reconcile_baseline') is not null);
