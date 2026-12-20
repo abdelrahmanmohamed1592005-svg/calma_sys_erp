@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeRoomStatus, roomsOverlap, findOverlappingBooking, findOverlappingBookings, resolveDuplicateCheckin, planDuplicateResolution, repricedTotalRoom, earlyLeavePatch, isOverrideStillActive, findGuestCodeConflict } from "../domain/bookingLogic";
+import { computeRoomStatus, roomsOverlap, findOverlappingBooking, findOverlappingBookings, resolveDuplicateCheckin, planDuplicateResolution, repricedTotalRoom, earlyLeavePatch, isOverrideStillActive } from "../domain/bookingLogic";
 
 function makeBooking(overrides = {}) {
   return {
@@ -285,10 +285,3 @@ describe("نقل النزيل: الغرفة الجديدة محجوزة من ي�
   });
 });
 
-describe("كود الفرد: الحجز الملغي مابيحجزش الكود", () => {
-  const mk = (status) => [{ id: "a", room: 601, guestName: "A", status, checkin: "2026-09-02", checkout: "2026-09-04", pax: 1, guestCodes: ["K1"] }];
-  it("حجز شغّال بنفس الكود في نفس الشهر = تعارض، وملغي = مفيش", () => {
-    expect(findGuestCodeConflict(mk("مؤكد"), ["k1"], "2026-09-20", "x")).toMatchObject({ room: 601 });
-    expect(findGuestCodeConflict(mk("ملغي"), ["k1"], "2026-09-20", "x")).toBeNull();
-  });
-});

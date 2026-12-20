@@ -3,9 +3,10 @@ import { Pencil, Check, X, Plus, ArrowLeftRight, Eye, AlertTriangle, Search, Wal
 import { bookingFxRate, fmt, emptyMoney, currencyKeysOf, computeShiftTotals, bookingGrandTotal, bookingAmountDue, bookingDueLines, formatMoneyLines, COMMON_CURRENCIES, PAYMENT_METHODS, emptyPaymentDetails, cleanPaymentDetailsFor, validatePaymentDetailsFor, describePaymentDetails, ONLINE_METHODS } from "../domain/money";
 import { todayStr, shiftDayNow, nightsBetween, addDays, beforeCheckoutHour, beforeExtendCutoff, uid } from "../domain/dates";
 import { SHIFTS, STATUS_COLORS, MANUAL_STATUS_OPTIONS, roomLabel, sourceLabel } from "../domain/constants";
-import { computeRoomStatus, roomStart, roomsOverlap, findOverlappingBooking, repricedTotalRoom, earlyLeavePatch, normalizeGuestCodes, duplicateGuestCode, findGuestCodeHits, guestCodeEntries } from "../domain/bookingLogic";
+import { computeRoomStatus, roomStart, roomsOverlap, findOverlappingBooking, repricedTotalRoom, earlyLeavePatch, normalizeGuestCodes, findGuestCodeHits, guestCodeEntries } from "../domain/bookingLogic";
 import { getShiftRecord, getBookingPayments } from "../data/shifts";
 import { moveBookingRoom, recordVisaFee, recordPayLines, payLinesError, recordAnyPayment, ensureLineRates } from "../data/payments";
+import { managerSetGuestServices } from "../data/bookings";
 import { useShiftGate } from "../hooks/useShiftGate";
 import { HotelTransferPanel } from "./HotelTransfer";
 import { roomOptionLabel, PayCurrencySelect, payCurrencyOptions, DateRange, RoomName, GuestCodeChips, GuestCodeHits, TwoStepButton, MoneyBox, RefundBox, PaymentDetailsInline, PayBreakdown, MoneyStack, PayLinesInline, emptyPayLine, FxRateInputs } from "./shared";
@@ -281,8 +282,6 @@ export function RoomBoard({ jumpRoom, onJumpDone, rooms, overrides, bookings, pe
   async function saveGuestCodes(booking) { return withBusy(() => saveGuestCodesInner(booking)); }
   async function saveGuestCodesInner(booking) {
     const codes = normalizeGuestCodes(codesDraft.map((c) => sanitizeText(c, 40)), booking.pax);
-    const dup = duplicateGuestCode(codes);
-    if (dup) { showToast(`الكود ${dup} مكتوب لأكتر من فرد في نفس الحجز - كل فرد ليه كود مختلف`); return; }
     const res = await onUpdateBooking(booking.id, { ...booking, guestCodes: codes });
     if (res?.error) { showToast(res.error); return; }
     onLog(`تعديل أكواد الأفراد - ${roomLabel(rooms, booking.room)} - ${booking.guestName}`);
@@ -370,7 +369,7 @@ export function RoomBoard({ jumpRoom, onJumpDone, rooms, overrides, bookings, pe
     finally { setTimeout(() => setAddLock(false), 700); }
   }
   async function addExtraInner(booking) {
-    if (offShift) { showToast(shiftClosed ? "شيفتك مقفول - لازم يُفتح تاني الأول" : "مش شيفتك دلوقتي"); return; }
+    if (offShift && !perms.editGuestServices) { showToast(shiftClosed ? "شيفتك مقفول - لازم يُفتح تاني الأول" : "مش شيفتك دلوقتي"); return; }
     const amt = Math.round((Number(addAmt) || 0) * 100) / 100;
     if (!(amt > 0)) { showToast("اكتب سعر الخدمة (أكبر من صفر)"); return; }
     const kind = EXTRA_KINDS.find(([k]) => k === addSvc) || EXTRA_KINDS[0];
@@ -414,7 +413,8 @@ export function RoomBoard({ jumpRoom, onJumpDone, rooms, overrides, bookings, pe
   }
   async function saveExtras(booking) { return guarded("extras:" + booking.id, () => saveExtrasInner(booking)); }
   async function saveExtrasInner(booking) {
-    if (offShift) { showToast(shiftClosed ? "شيفتك مقفول - لازم يُفتح تاني الأول" : "مش شيفتك دلوقتي"); return; }
+    // المدير (مدير الشيفت/المطوّر) بيعدّل/يمسح خدمات النزلاء حتى بره شيفته
+    if (offShift && !perms.editGuestServices) { showToast(shiftClosed ? "شيفتك مقفول - لازم يُفتح تاني الأول" : "مش شيفتك دلوقتي"); return; }
     // منع أي قيمة سالبة من غير داعي تضرب قيد قاعدة البيانات (bookings_extras_nonneg)
     // وتطلّع رسالة خطأ تقنية مش مفهومة للموظف - بنمنعها من هنا الأول.
     // الرسوم اتغيّرت من جهاز تاني وانت بتعدّل: نحدّث المسودة ونطلب مراجعة بدل
@@ -432,8 +432,13 @@ export function RoomBoard({ jumpRoom, onJumpDone, rooms, overrides, bookings, pe
     for (const [cur, d] of Object.entries(otherDraft || {})) {
       oc[cur] = { ...(oc[cur] || {}), ...Object.fromEntries(["laundry", "cafeteria", "tours", "pickup"].map((k) => [k, Math.max(0, Number(d[k]) || 0)])) };
     }
-    const res = await onUpdateBooking(booking.id, { ...booking, extras: { ...(booking.extras || {}), ...clamped }, otherCharges: oc });   // cafeteriaPaid بيفضل زي ما هو
+    // المدير بيصحّح من دالة القاعدة (حتى لو مش واخد شيفت في الفندق ده)، والموظف بتعديل الحجز العادي
+    const ocChanged = Object.fromEntries(Object.keys(otherDraft || {}).map((cur) => [cur, Object.fromEntries(["laundry", "cafeteria", "tours", "pickup"].map((k) => [k, oc[cur][k]]))]));
+    const res = perms.editGuestServices
+      ? await managerSetGuestServices(booking.id, booking.updatedAt, clamped, ocChanged)
+      : await onUpdateBooking(booking.id, { ...booking, extras: { ...(booking.extras || {}), ...clamped }, otherCharges: oc });   // cafeteriaPaid بيفضل زي ما هو
     if (res?.error) { showToast(res.error); return; }
+    if (perms.editGuestServices && onRefresh) await onRefresh();
     setExtrasDraft(clamped); extrasBaseRef.current = normExtras(clamped);
     onLog(`تصحيح مبالغ الخدمات الإضافية - ${roomLabel(rooms, booking.room)} - ${booking.guestName}`);
     setFixMode(false);
@@ -686,7 +691,7 @@ export function RoomBoard({ jumpRoom, onJumpDone, rooms, overrides, bookings, pe
                       {extrasList.map(([label, amt, cur, paidPart]) => <span key={label + cur} className="cx-pill" style={{ background: "var(--paper2)" }}>{label}: {fmt(amt)} {cur}{paidPart != null && (paidPart >= amt ? <span style={{ color: "var(--sage)", fontWeight: 600 }}> · اتحصّل كله</span> : <>{paidPart > 0 && <span style={{ color: "var(--sage)", fontWeight: 600 }}> · اتحصّل {fmt(paidPart)}</span>}<span data-testid="extra-remaining" style={{ color: "var(--rust)", fontWeight: 600 }}> · متبقي {fmt(Math.round((amt - paidPart) * 100) / 100)} {cur}</span></>)}</span>)}
                     </div>
                   )}
-                  {extrasDraft && (perms.editBookings || perms.markPaymentReceived) && !offShift && b.status !== "ملغي" && (
+                  {extrasDraft && (perms.editBookings || perms.markPaymentReceived) && (!offShift || perms.editGuestServices) && b.status !== "ملغي" && (
                     <div>
                       <div style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 6 }}>إضافة خدمة: اختار الخدمة واكتب سعرها واختار عملتها - السعر بيتجمع على اللي موجود، وكل عملة بيتحاسب عليها لوحدها</div>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>

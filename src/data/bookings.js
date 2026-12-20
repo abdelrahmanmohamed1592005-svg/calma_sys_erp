@@ -156,6 +156,14 @@ export async function updateBookingIfUnchanged(id, expectedUpdatedAt, booking) {
   return { data: bookingFromRow(data) };
 }
 
+/* المدير (مدير الشيفت/المطوّر) بيعدّل أو يمسح خدمات النزلاء - حتى لو مش واخد شيفت في فندق الحجز.
+   extras: خدمات بعملة الحجز {laundry,cafeteria,tours,pickup}، otherCharges: {"USD": {...}}. اللي اتدفع مابيتغيّرش. */
+export async function managerSetGuestServices(id, expectedUpdatedAt, extras, otherCharges) {
+  const { data, error } = await supabase.rpc("manager_set_guest_services", { p_booking: id, p_extras: extras || {}, p_other: otherCharges || {}, p_expected: expectedUpdatedAt || null });
+  if (error) return { error: isMissingFunctionError(error) ? OUTDATED_SCHEMA_MESSAGE + " (manager_set_guest_services)" : error.message };
+  return { data };
+}
+
 /* قرار مدير الحجوزات في طلب رد فلوس: decision = "refund" (رد فعلي - بيتشال
    من المدفوع وبيتسجل بالسالب في يومية الشيفت المفتوح) أو "keep" (رفض الرد
    والفلوس تفضل متحصّلة). كله معاملة واحدة في قاعدة البيانات (decide_booking_refund). */

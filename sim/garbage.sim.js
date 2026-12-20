@@ -30,7 +30,7 @@ describe.skipIf(!enabled)("مدخلات غلط", () => {
     "دخول مبكر برسم سالب": { early_checkin: { applied: true, fee: -5, note: "" } },
     "أكواد أفراد مش مصفوفة": { guest_codes: { a: 1 } }, "أكواد أفراد ١٠١": { guest_codes: Array.from({ length: 101 }, (_, i) => `c${i}`) },
     "غرفة مش موجودة": { room: 99999 }, "خروج قبل الدخول": { checkout: "2000-01-01" },
-    "كود فرد طويل": { guest_codes: ["z".repeat(41)] }, "كود مكرر في نفس الحجز": { guest_codes: ["A", "a"], pax: 2 },
+    "كود فرد طويل": { guest_codes: ["z".repeat(41)] },   // الأكواد حرّة (نسخة ٧٨): التكرار مسموح، الطول بس ليه حد
   };
   for (const [label, over] of Object.entries(bad)) {
     it(`مرفوض: ${label}`, async () => {

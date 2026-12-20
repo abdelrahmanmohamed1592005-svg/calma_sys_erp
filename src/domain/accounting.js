@@ -204,7 +204,7 @@ function recordLines(r) {
   (r.rows || []).forEach((x) => out.push({ where: `غرفة ${x.room}`, x }));
   if (r.cafeteria) out.push({ where: "كافيتيريا (مبيعات)", x: r.cafeteria });
   (r.cafeteriaRows || []).forEach((x) => out.push({ where: x.kind === "staff" ? "كافيتيريا (استاف)" : "كافيتيريا (نزلاء)", x }));
-  (r.hotelRows || []).forEach((x) => out.push({ where: "فندق", x }));
+  (r.hotelRows || []).forEach((x) => out.push({ where: x.kind === "fx" ? "تبديل عملة" : "فندق", x }));
   return out;
 }
 
@@ -239,6 +239,18 @@ export function collectionsJournal(records) {
 /* ٩) دفتر الخزينة (الكاش) شيفت بشيفت مع فروقات العهدة:
    رصيد أول المدة (العهدة المستلمة) + تحصيل كاش - مصاريف (لو من الخزينة) = الرصيد الدفتري.
    العهدة اللي سلّمها الشيفت اللي بعده مكتوبة بالإيد: لو أقل من الرصيد الدفتري = عجز، أكتر = زيادة. */
+/* صافي تبديل العملة في الفترة لكل عملة (من اليوميات) */
+export function fxTotals(records) {
+  const net = {}, out = {}, inn = {};
+  (records || []).forEach((r) => {
+    const t = computeShiftTotals(r);
+    Object.entries(t.fxNet || {}).forEach(([c, v]) => add(net, c, v));
+    Object.entries(t.fxOut || {}).forEach(([c, v]) => add(out, c, v));
+    Object.entries(t.fxIn || {}).forEach(([c, v]) => add(inn, c, v));
+  });
+  return { net, out, in: inn };
+}
+
 export function cashBook(records) {
   const rows = [];
   const variance = { shortage: {}, surplus: {} };
@@ -329,12 +341,14 @@ export function electronicPayments(records, bookings, from, to) {
 }
 
 /* ١٠) قائمة الدخل المبسّطة لكل عملة: الإيراد المستحق - المصروفات = صافي الربح التشغيلي */
-export function incomeStatement(revenue, expenses) {
+/* fx: صافي "تبديل العملة" لكل عملة من اليوميات (سالب = باقي/عملة اتصرفت للنزلاء) - بيتخصم من الإيراد */
+export function incomeStatement(revenue, expenses, fx = {}) {
   const out = {};
-  const curs = new Set([...Object.keys(revenue.byCurrency), ...Object.keys(expenses.total)]);
+  const curs = new Set([...Object.keys(revenue.byCurrency), ...Object.keys(expenses.total), ...Object.keys(fx || {}).filter((c) => Number(fx[c]))]);
   curs.forEach((c) => {
-    const rev = revenue.byCurrency[c]?.total || 0, exp = expenses.total[c] || 0;
-    out[c] = { revenue: r2(rev), expenses: r2(exp), net: r2(rev - exp), margin: rev ? Math.round(((rev - exp) / rev) * 1000) / 10 : 0 };
+    const f = r2(Number(fx?.[c]) || 0);
+    const rev = (revenue.byCurrency[c]?.total || 0) + f, exp = expenses.total[c] || 0;
+    out[c] = { revenue: r2(rev), fx: f, expenses: r2(exp), net: r2(rev - exp), margin: rev ? Math.round(((rev - exp) / rev) * 1000) / 10 : 0 };
   });
   return out;
 }

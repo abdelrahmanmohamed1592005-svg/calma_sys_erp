@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { Download, ShieldAlert } from "lucide-react";
 import { stackLabels } from "./shared";
 import { fmt, currencyKeysOf } from "../domain/money";
-import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, expenseLedger, collectionsJournal, electronicPayments, cashBook, expenseFloatBook, incomeStatement, toCSV, describeAuditEvent, AGING_BUCKETS, SERVICE_LABELS } from "../domain/accounting";
+import { accrualRevenue, hotelKpis, receivablesAging, advanceDeposits, expenseLedger, collectionsJournal, electronicPayments, cashBook, expenseFloatBook, incomeStatement, fxTotals, toCSV, describeAuditEvent, AGING_BUCKETS, SERVICE_LABELS } from "../domain/accounting";
 import { listMoneyAudit, AUDIT_LIMIT } from "../data/audit";
 import { settleOldDues } from "../data/payments";
 import { todayStr, addDays } from "../domain/dates";
@@ -134,7 +134,8 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
   const cash = useMemo(() => cashBook(records), [records]);
   const efloat = useMemo(() => expenseFloatBook(records), [records]);
   const epay = useMemo(() => electronicPayments(records, bookings, from, to), [records, bookings, from, to]);
-  const income = useMemo(() => incomeStatement(revenue, expenses), [revenue, expenses]);
+  const fx = useMemo(() => fxTotals(records), [records]);
+  const income = useMemo(() => incomeStatement(revenue, expenses, fx.net), [revenue, expenses, fx]);
   const aging = useMemo(() => receivablesAging(bookings, to), [bookings, to]);
   const deposits = useMemo(() => advanceDeposits(bookings, to), [bookings, to]);
 
@@ -171,9 +172,9 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
         </div>
 
         <Table title="قائمة الدخل (أساس الاستحقاق)" testid="acc-income" file={`قائمة_الدخل_${tag}.csv`}
-          note="الإيراد = ليالي الإقامة اللي وقعت في الفترة + الخدمات. المصروفات = كل المصاريف المسجلة في اليوميات. كل عملة لوحدها من غير تحويل."
+          note="الإيراد = ليالي الإقامة اللي وقعت في الفترة + الخدمات − تبديل العملة (باقي/عملة اتصرفت للنزلاء من اليوميات). المصروفات = كل المصاريف المسجلة في اليوميات. كل عملة لوحدها من غير تحويل."
           rows={Object.entries(income).map(([c, v]) => ({ c, ...v }))}
-          cols={[{ h: "العملة", r: (x) => x.c }, { h: "الإيرادات", r: (x) => <A v={x.revenue} />, x: (x) => x.revenue }, { h: "المصروفات", r: (x) => <A v={x.expenses} />, x: (x) => x.expenses },
+          cols={[{ h: "العملة", r: (x) => x.c }, { h: "منها تبديل عملة", r: (x) => <A v={x.fx} />, x: (x) => x.fx }, { h: "الإيرادات", r: (x) => <A v={x.revenue} />, x: (x) => x.revenue }, { h: "المصروفات", r: (x) => <A v={x.expenses} />, x: (x) => x.expenses },
             { h: "صافي الربح التشغيلي", r: (x) => <b><A v={x.net} /></b>, x: (x) => x.net }, { h: "هامش الربح %", r: (x) => <bdi dir="ltr">{x.margin}%</bdi>, x: (x) => x.margin }]} />
 
         <Table title="الإيرادات حسب البند" testid="acc-revenue-lines" file={`الإيراد_حسب_البند_${tag}.csv`}

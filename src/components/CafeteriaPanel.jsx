@@ -1,26 +1,51 @@
 import { useState } from "react";
 import { Plus, Check, Coffee } from "lucide-react";
-import { PaymentDetailsInline, SectionHead, RoomName, stackLabels } from "./shared";
-import { COMMON_CURRENCIES, PAYMENT_METHODS, emptyPaymentDetails, cleanPaymentDetailsFor, validatePaymentDetailsFor, describePaymentDetails, cafeteriaOutstandingLines, fmt } from "../domain/money";
+import { PaymentDetailsInline, SectionHead, RoomName, stackLabels, TwoStepButton } from "./shared";
+import { COMMON_CURRENCIES, PAYMENT_METHODS, emptyPaymentDetails, cleanPaymentDetailsFor, validatePaymentDetailsFor, describePaymentDetails, cafeteriaOutstandingLines, setGuestCafeteriaDue, fmt } from "../domain/money";
 import { roomLabel } from "../domain/constants";
 import { staffOwed, updateStaffCafeteriaEntry, deleteStaffCafeteriaEntry } from "../data/staffCafeteria";
 import { editLedgerPaymentRow } from "../data/shifts";
 import { recordStaffCafeteria, settleStaffCafeteria } from "../data/payments";
 import { sanitizeText } from "../domain/security";
 import { guarded } from "../lib/busy";
+import { managerSetGuestServices } from "../data/bookings";
 
 const MANUAL = "__manual__";
 const keyOf = (name, username) => (username || String(name || "").trim().toLowerCase());
 
 /* تحصيل الكافيتيريا التلقائي (خدمات نزلاء اتحصّلت + سداد استاف) + خدمات
    النزلاء اللي لسه عليهم فلوس + كافيتيريا الاستاف (مين أخد ومين دفع ومين عليه فلوس). */
-export function CafeteriaSection({ record, rooms, bookings, onUpdateCafeteria, locked, readOnly, profile, profiles, staffEntries, onReload, flushNow, reloadRecord, onLog, showToast }) {
+export function CafeteriaSection({ record, rooms, bookings, onUpdateCafeteria, locked, readOnly, profile, profiles, staffEntries, onReload, flushNow, reloadRecord, onLog, showToast, onBookingsChanged }) {
   // تعديل/مسح الكافيتيريا (نزلاء واستاف): المطوّر ومدير الشيفت
   const isDev = profile?.role === "dev" || profile?.role === "shift_manager";
   // المطوّر بيعدّل تحصيل الكافيتيريا (نزلاء واستاف) في اليومية المفتوحة، حتى الصفوف اللي مبلغها اتمسح (صفر) عشان ترجع
   const devRows = isDev && !readOnly;
   const rows = (record.cafeteriaRows || []).map((r, idx) => ({ ...r, _idx: idx })).filter((r) => (Number(r.collectionAmt) || 0) !== 0);   // الممسوح مابيظهرش
   const guestOutstanding = (bookings || []).filter((b) => b.status !== "ملغي" && cafeteriaOutstandingLines(b).length > 0);
+  // المدير (مدير الشيفت/المطوّر) بيعدّل أو يمسح كافيتيريا نزيل لسه ماتحصّلتش (مثلاً بند قديم اتسجّل وقت التدريب)
+  const canFixGuest = isDev && !!onBookingsChanged;
+  const [fixId, setFixId] = useState(null);
+  const [fixDraft, setFixDraft] = useState({});
+  async function saveGuestDue(b, dueByCur, verb) {
+    return guarded("guest-cafe-fix:" + b.id, async () => {
+      let next = b;
+      Object.entries(dueByCur).forEach(([cur, due]) => { next = { ...next, ...setGuestCafeteriaDue(next, cur, due) }; });
+      // بنبعت الكافيتيريا بس لكل عملة اتعدّلت (الباقي بيفضل زي ما هو)
+      const extras = {}, other = {};
+      Object.keys(dueByCur).forEach((cur) => {
+        if (cur === b.currency) extras.cafeteria = next.extras.cafeteria;
+        else other[cur] = { cafeteria: next.otherCharges[cur].cafeteria };
+      });
+      const res = await managerSetGuestServices(b.id, b.updatedAt, extras, other);
+      if (res?.error) { showToast(res.error); await onBookingsChanged(); return; }
+      const before = cafeteriaOutstandingLines(b).map((l) => `${fmt(l.due)} ${l.currency}`).join(" + ");
+      const after = Object.entries(dueByCur).map(([c, d]) => `${fmt(Number(d) || 0)} ${c}`).join(" + ");
+      if (onLog) onLog(`${verb} كافيتيريا نزيل - ${roomLabel(rooms, b.room)} - ${b.guestName}: ${before} ← ${after}`);
+      setFixId(null);
+      await onBookingsChanged();
+      showToast(verb === "مسح" ? "اتمسحت كافيتيريا النزيل" : "اتعدّلت كافيتيريا النزيل");
+    });
+  }
   const entries = staffEntries || [];
   const open = entries.filter((e) => staffOwed(e) > 0);
   const thisShift = entries.filter((e) => e.day === record.date && e.shiftKey === record.shiftKey);
@@ -194,7 +219,33 @@ export function CafeteriaSection({ record, rooms, bookings, onUpdateCafeteria, l
       {guestOutstanding.length > 0 && (
         <div data-testid="cafeteria-guest-due" style={{ fontSize: 13, background: "var(--paper2)", borderRadius: 8, padding: 8, marginBottom: 10 }}>
           <div style={{ fontWeight: 700, marginBottom: 4 }}>خدمات كافيتيريا على نزلاء لسه ماتحصّلتش</div>
-          {guestOutstanding.map((b) => <div key={b.id}><RoomName rooms={rooms} number={b.room} /> · <span className="cx-iso">{b.guestName}</span>: <bdi dir="ltr">{cafeteriaOutstandingLines(b).map((l) => `${fmt(l.due)} ${l.currency}`).join(" + ")}</bdi></div>)}
+          {guestOutstanding.map((b) => {
+            const lines = cafeteriaOutstandingLines(b);
+            return (
+              <div key={b.id} data-testid={"guest-due-" + b.id} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "2px 0" }}>
+                <span><RoomName rooms={rooms} number={b.room} /> · <span className="cx-iso">{b.guestName}</span>: <bdi dir="ltr">{lines.map((l) => `${fmt(l.due)} ${l.currency}`).join(" + ")}</bdi></span>
+                {canFixGuest && fixId !== b.id && (
+                  <span className="cx-no-print" style={{ display: "inline-flex", gap: 4 }}>
+                    <button className="cx-btn cx-btn-outline" data-testid={"guest-due-edit-" + b.id} style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => { setFixId(b.id); setFixDraft(Object.fromEntries(lines.map((l) => [l.currency, String(l.due)]))); }}>تعديل</button>
+                    <TwoStepButton label="مسح" confirmLabel="تأكيد المسح" className="cx-btn-outline" onConfirm={() => saveGuestDue(b, Object.fromEntries(lines.map((l) => [l.currency, 0])), "مسح")} />
+                  </span>
+                )}
+                {canFixGuest && fixId === b.id && (
+                  <span className="cx-no-print" style={{ display: "inline-flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+                    {lines.map((l) => (
+                      <label key={l.currency} style={{ display: "inline-flex", gap: 3, alignItems: "center", fontSize: 12 }}>
+                        المتبقي
+                        <input className="cx-input" type="number" min="0" data-testid={`guest-due-amt-${b.id}-${l.currency}`} style={{ width: 90, fontSize: 12.5, padding: "2px 6px" }} value={fixDraft[l.currency] ?? ""} onChange={(e) => setFixDraft((d) => ({ ...d, [l.currency]: e.target.value }))} />
+                        {l.currency}
+                      </label>
+                    ))}
+                    <button className="cx-btn cx-btn-gold" data-testid={"guest-due-save-" + b.id} style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => saveGuestDue(b, Object.fromEntries(lines.map((l) => [l.currency, Math.max(0, Number(fixDraft[l.currency]) || 0)])), "تعديل")}>حفظ</button>
+                    <button className="cx-btn cx-btn-outline" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => setFixId(null)}>إلغاء</button>
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
