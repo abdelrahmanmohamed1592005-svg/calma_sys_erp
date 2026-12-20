@@ -13,25 +13,23 @@ with ledger as (        -- كل تحصيل في اليومية مربوط بحج
   where coalesce(x ->> 'bookingId', '') <> ''
 ),
 per_booking as (select booking_id, cur, sum(amt) as led from ledger group by 1, 2)
+-- الفروق القديمة اللي اتسجّلت في reconcile_baseline (البداية النضيفة - schema.sql نسخة ٧٩) بتتطرح: بيظهر الفرق الجديد بس
 select 'خطأ' as level, 'المدفوع على الحجز مش مطابق لتحصيله في اليومية' as check_name, b.id::text as ref,
-       format('[%s] %s غرفة %s: مدفوع %s %s / في اليومية %s', (select name from hotels h where h.id = b.hotel_id), b.guest_name, b.room, b.amount_paid, b.currency, coalesce(p.led, 0)) as detail
-from bookings b left join per_booking p on p.booking_id = b.id::text and p.cur = b.currency
--- المدفوع قبل استلام السيستم (payment_details.priorPaid) مش في أي يومية - بيتطرح قبل المقارنة
-where coalesce(b.amount_paid, 0) - coalesce(nullif(b.payment_details ->> 'priorPaid', '')::numeric, 0) <> coalesce(p.led, 0)
+       format('[%s] %s غرفة %s: مدفوع %s %s / في اليومية %s', (select name from hotels h where h.id = b.hotel_id), b.guest_name, b.room, b.amount_paid, b.currency, d.in_ledger) as detail
+from calma_money_diffs() d join bookings b on b.id = d.booking_id
+left join reconcile_baseline z on z.booking_id = d.booking_id and z.cur = d.cur
+where d.cur = b.currency and d.diff <> coalesce(z.diff, 0)
 union all
 select 'خطأ', 'تحصيل في اليومية لحجز مش موجود', p.booking_id, format('%s %s', p.led, p.cur)
 from per_booking p left join bookings b on b.id::text = p.booking_id
 where b.id is null and p.led <> 0
 union all
--- خدمات/دفعات بعملة غير عملة الحجز (other_paid): كل عملة لازم تطابق تحصيلها في اليومية بنفس العملة
+-- خدمات/دفعات بعملة غير عملة الحجز (other_paid): كل عملة لازم تطابق تحصيلها في اليومية بنفس العملة (ناقص الفرق القديم)
 select 'خطأ', 'المدفوع بعملة تانية على الحجز مش مطابق لتحصيله في اليومية', b.id::text,
-       format('[%s] %s غرفة %s: مدفوع %s %s / في اليومية %s', (select name from hotels h where h.id = b.hotel_id), b.guest_name, b.room, coalesce(nullif(b.other_paid ->> c.cur, '')::numeric, 0), c.cur, coalesce(p.led, 0))
-from bookings b
-cross join lateral (select jsonb_object_keys(coalesce(b.other_paid, '{}'::jsonb)) as cur
-                    union select p2.cur from per_booking p2 where p2.booking_id = b.id::text and p2.cur <> b.currency) c
-left join per_booking p on p.booking_id = b.id::text and p.cur = c.cur
--- تسوية الأرصدة القديمة بعملة تانية (payment_details.priorOther) مش في أي يومية - بتتطرح قبل المقارنة
-where c.cur <> b.currency and coalesce(nullif(b.other_paid ->> c.cur, '')::numeric, 0) - coalesce(nullif(b.payment_details -> 'priorOther' ->> c.cur, '')::numeric, 0) <> coalesce(p.led, 0)
+       format('[%s] %s غرفة %s: مدفوع %s %s / في اليومية %s', (select name from hotels h where h.id = b.hotel_id), b.guest_name, b.room, coalesce(nullif(b.other_paid ->> d.cur, '')::numeric, 0), d.cur, d.in_ledger)
+from calma_money_diffs() d join bookings b on b.id = d.booking_id
+left join reconcile_baseline z on z.booking_id = d.booking_id and z.cur = d.cur
+where d.cur <> b.currency and d.diff <> coalesce(z.diff, 0)
 union all
 select 'خطأ', 'حالة "مدفوع بالكامل" مش مطابقة للمعادلة', b.id::text, format('[%s] %s: settled=%s مدفوع %s من %s', (select name from hotels h where h.id = b.hotel_id), b.guest_name, b.settled, b.amount_paid, booking_hotel_total(b))
 from bookings b

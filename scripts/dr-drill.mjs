@@ -79,7 +79,7 @@ try {
   await admin.query(`create database ${DST}`);
   // المشروع الجديد بيجي بـ schema الـ auth + الأدوار من Supabase؛ محليًا بنركّب الـ stub الأول ثم نرجّع النسخة فوقه
   sqlfile(DST, "supabase/tests/stub_supabase.sql"); sqlfile(DST, "supabase/schema.sql");     // الخطوة ٢ في docs/BACKUP.md
-  await (async () => { const c = new pg.Client({ connectionString: url(DST) }); await c.connect(); await c.query("truncate table public.hotels, public.rooms cascade"); await c.end(); })();   // خطوة ٤ في docs/BACKUP.md
+  await (async () => { const c = new pg.Client({ connectionString: url(DST) }); await c.connect(); await c.query("truncate table public.hotels, public.rooms, public.reconcile_baseline_meta cascade"); await c.end(); })();   // خطوة ٤ في docs/BACKUP.md
   t = t0();
   let restoreWarn = "", restoreIgnored = "";
   try { execFileSync("pg_restore", ["--data-only", "--disable-triggers", "--no-owner", "-d", url(DST), dump], { stdio: ["ignore", "pipe", "pipe"] }); }
