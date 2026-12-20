@@ -136,9 +136,9 @@ function FxRowsTable({ record, locked, onUpdateRow, onAddRow, onRemoveRow }) {
     .map((r) => `${Number(r.collectionAmt) > 0 ? "+" : "−"}${fmt(Math.abs(Number(r.collectionAmt)))} ${r.collectionCurrency || "EGP"}`).join(" · ");
   return (
     <div className="cx-card" data-testid="fx-rows" style={{ marginTop: 14, padding: 12 }}>
-      <SectionHead icon={ArrowLeftRight} tone="amber" title="تبديل عملة / باقي" hint="باقي اتردّ لنزيل أو عملة اتبدّلت لنزيل - من درج الإيرادات مش من المصاريف. اكتب استلمت كام وإديت كام (بأي عملة). على الحجز سجّل قيمة الحساب بس." />
+      <SectionHead icon={ArrowLeftRight} tone="amber" title="تبديل عملة والبواقي" hint="باقي اتردّ لنزيل أو عملة اتبدّلت لنزيل - من درج الإيرادات مش من المصاريف. اكتب استلمت كام وإديت كام (بأي عملة). على الحجز سجّل قيمة الحساب بس." />
       {ops.length === 0
-        ? <div style={{ fontSize: 13, color: "var(--muted)" }}>مفيش تبديل عملة أو باقي في الشيفت ده.</div>
+        ? <div style={{ fontSize: 13, color: "var(--muted)" }}>مفيش تبديل عملة ولا بواقي في الشيفت ده.</div>
         : (
           <div style={{ overflowX: "auto" }}>
             <table className="cx-table cx-stack" style={{ fontSize: 13, minWidth: 640 }}>
@@ -172,7 +172,7 @@ function FxRowsTable({ record, locked, onUpdateRow, onAddRow, onRemoveRow }) {
             </table>
           </div>
         )}
-      {!locked && <button className="cx-btn cx-btn-outline cx-no-print" data-testid="fx-row-add" style={{ marginTop: 8, fontSize: 13 }} onClick={onAddRow}><Plus size={13} /> إضافة تبديل عملة / باقي</button>}
+      {!locked && <button className="cx-btn cx-btn-outline cx-no-print" data-testid="fx-row-add" style={{ marginTop: 8, fontSize: 13 }} onClick={onAddRow}><Plus size={13} /> إضافة تبديل عملة أو باقي</button>}
     </div>
   );
 }
@@ -273,7 +273,7 @@ function ShiftSummaryFooter({ record, totals, locked, onChangeHandover, onAddCur
               <div><dt>تحصيل الغرف</dt><dd data-testid={"sum-rooms-" + cur}>{money(totals.roomCollections, cur)}</dd></div>
               <div><dt>كافيتيريا النزلاء</dt><dd data-testid={"sum-cafe-" + cur}>{money(totals.cafeteriaGuest, cur)}</dd></div>
               <div><dt>كافيتيريا الاستاف</dt><dd data-testid={"sum-cafe-staff-" + cur}>{money(totals.cafeteriaStaff, cur)}</dd></div>
-              {(totals.fxNet?.[cur] || 0) !== 0 && <div><dt>تبديل عملة (باقي / صرف للنزلاء)</dt><dd data-testid={"sum-fx-" + cur} style={{ color: (totals.fxNet[cur] || 0) < 0 ? "var(--rust)" : undefined }}>{money(totals.fxNet, cur)}</dd></div>}
+              {(totals.fxNet?.[cur] || 0) !== 0 && <div><dt>تبديل عملة والبواقي</dt><dd data-testid={"sum-fx-" + cur} style={{ color: (totals.fxNet[cur] || 0) < 0 ? "var(--rust)" : undefined }}>{money(totals.fxNet, cur)}</dd></div>}
               <div className="sep"><dt>إجمالي التحصيل (كل الوسائل)</dt><dd>{money(totals.totalCollections, cur)}</dd></div>
               <div><dt>منه كاش غرف في درج الخزينة</dt><dd>{money(totals.cashCollections, cur)}</dd></div>
               {(totals.cafeteriaCash?.[cur] || 0) !== 0 && <div><dt>كاش الكافيتيريا (درجها لوحده)</dt><dd data-testid={"sum-cafe-cash-" + cur}>{money(totals.cafeteriaCash, cur)}</dd></div>}
@@ -923,7 +923,7 @@ export function DailyLedger({ rooms, bookings, profiles, perms, profile, onLog, 
   );
 }
 
-const LEDGER_SECTIONS = [["led-rooms", "الغرف", DoorOpen], ["led-cafe", "الكافيتيريا", Coffee], ["led-hotel", "مصاريف الفندق", Building2], ["led-fx", "تبديل عملة", ArrowLeftRight], ["led-notes", "الملاحظات", MessageSquareText], ["led-cash", "الخزينة", Landmark]];
+const LEDGER_SECTIONS = [["led-rooms", "الغرف", DoorOpen], ["led-cafe", "الكافيتيريا", Coffee], ["led-hotel", "مصاريف الفندق", Building2], ["led-fx", "تبديل عملة والبواقي", ArrowLeftRight], ["led-notes", "الملاحظات", MessageSquareText], ["led-cash", "الخزينة", Landmark]];
 
 /* شريط ثابت فوق اليومية: تنقّل سريع بين الأقسام (بيعلّم القسم اللي انت فيه) + رصيد الخزينة لحظيًا + زرار الإقفال */
 function LedgerBar({ sections, totals, record, canClose, onClose }) {

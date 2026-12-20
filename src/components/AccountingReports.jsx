@@ -174,7 +174,7 @@ export function AccountingReports({ records, bookings, roomsCount, from, to, hot
         <Table title="قائمة الدخل (أساس الاستحقاق)" testid="acc-income" file={`قائمة_الدخل_${tag}.csv`}
           note="الإيراد = ليالي الإقامة اللي وقعت في الفترة + الخدمات − تبديل العملة (باقي/عملة اتصرفت للنزلاء من اليوميات). المصروفات = كل المصاريف المسجلة في اليوميات. كل عملة لوحدها من غير تحويل."
           rows={Object.entries(income).map(([c, v]) => ({ c, ...v }))}
-          cols={[{ h: "العملة", r: (x) => x.c }, { h: "منها تبديل عملة", r: (x) => <A v={x.fx} />, x: (x) => x.fx }, { h: "الإيرادات", r: (x) => <A v={x.revenue} />, x: (x) => x.revenue }, { h: "المصروفات", r: (x) => <A v={x.expenses} />, x: (x) => x.expenses },
+          cols={[{ h: "العملة", r: (x) => x.c }, { h: "منها تبديل عملة والبواقي", r: (x) => <A v={x.fx} />, x: (x) => x.fx }, { h: "الإيرادات", r: (x) => <A v={x.revenue} />, x: (x) => x.revenue }, { h: "المصروفات", r: (x) => <A v={x.expenses} />, x: (x) => x.expenses },
             { h: "صافي الربح التشغيلي", r: (x) => <b><A v={x.net} /></b>, x: (x) => x.net }, { h: "هامش الربح %", r: (x) => <bdi dir="ltr">{x.margin}%</bdi>, x: (x) => x.margin }]} />
 
         <Table title="الإيرادات حسب البند" testid="acc-revenue-lines" file={`الإيراد_حسب_البند_${tag}.csv`}

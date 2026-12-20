@@ -204,7 +204,7 @@ function recordLines(r) {
   (r.rows || []).forEach((x) => out.push({ where: `غرفة ${x.room}`, x }));
   if (r.cafeteria) out.push({ where: "كافيتيريا (مبيعات)", x: r.cafeteria });
   (r.cafeteriaRows || []).forEach((x) => out.push({ where: x.kind === "staff" ? "كافيتيريا (استاف)" : "كافيتيريا (نزلاء)", x }));
-  (r.hotelRows || []).forEach((x) => out.push({ where: x.kind === "fx" ? "تبديل عملة" : "فندق", x }));
+  (r.hotelRows || []).forEach((x) => out.push({ where: x.kind === "fx" ? "تبديل عملة والبواقي" : "فندق", x }));
   return out;
 }
 

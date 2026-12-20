@@ -256,7 +256,7 @@ export function ReportsPanel({ rooms: hotelRoomsProp, bookings: hotelBookingsPro
     let txt = `تقرير ${reportTitleName}\n${rangeMode === "day" ? `${arabicWeekday(date)} ${arabicDateLong(date)}` : `من ${fromDate} إلى ${toDate}`}\n\n`;
     if (rangeMode === "day") { dayHotels.forEach((h) => SHIFTS.forEach((s) => { const r = dayRecord(h.id, s.key); const lbl = group ? `${h.name} - ${s.label}` : s.label; if (!r) { txt += `${lbl}: لا يوجد سجل\n`; return; } const t = r.closed ? r : computeShiftTotals(r); txt += `${lbl} (${r.staffName}) — ${r.closed ? "مقفول" : "مفتوح"}\nتحصيل: ${moneyLine(t.totalCollections)} | مصاريف: ${moneyLine(t.totalExpenses)} | رصيد الخزينة: ${moneyLine(t.closingCash)}\n`; if (r.flagged) txt += `تنبيه متابعة: ${r.shiftNotes || "—"}\n`; txt += `\n`; })); }
     txt += `إجمالي التحصيل: ${moneyLine(combinedTotalCollections)}\nإجمالي المصاريف: ${moneyLine(agg.totalExpenses)}\nصافي التحصيل بعد المصاريف: ${moneyLine(agg.netCash)}\n`;
-    if (currencyKeysOf(agg.fx).some((c) => Number(agg.fx[c]))) txt += `منه تبديل عملة (باقي/صرف للنزلاء): ${moneyLine(agg.fx)}\n`;
+    if (currencyKeysOf(agg.fx).some((c) => Number(agg.fx[c]))) txt += `منه تبديل عملة والبواقي: ${moneyLine(agg.fx)}\n`;
     allMethods.forEach((m) => { const obj = combinedByMethodCurrency[m]; if (obj && currencyKeysOf(obj).length) txt += `  - ${m}: ${moneyLine(obj)}\n`; });
     txt += `إيراد الحجوزات الأونلاين: ${moneyLine(bAgg.grossRevenue)}\nنسبة الإشغال: ${avgOccupancy}%`;
     if (staffOpen.length) txt += `\nاستاف عليهم فلوس للكافيتيريا: ${staffOpen.map((g) => `${g.name} ${fmt(g.owed)} ${g.currency}`).join("، ")}`;
@@ -393,7 +393,7 @@ export function ReportsPanel({ rooms: hotelRoomsProp, bookings: hotelBookingsPro
 
           {currencyKeysOf(agg.fx).some((c) => Number(agg.fx[c])) && (
             <div className="cx-card" data-testid="report-fx" style={{ padding: 12, marginBottom: 14 }}>
-              <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 4 }}>تبديل عملة (باقي / صرف للنزلاء)</div>
+              <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 4 }}>تبديل عملة والبواقي</div>
               <div style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 6 }}>داخل في إجمالي التحصيل ورصيد الخزينة - السالب اتصرف للنزلاء واتخصم من الإيراد.</div>
               <div style={{ fontWeight: 800 }}><MoneyLines obj={agg.fx} /></div>
             </div>
